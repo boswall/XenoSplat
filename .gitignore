@@ -1,0 +1,9 @@
+build/
+*.xex
+*.elf
+*.o
+__pycache__/
+.venv/
+assets/**/*.ply
+assets/**/*.xsplat
+!assets/test/**
