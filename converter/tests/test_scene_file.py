@@ -34,9 +34,9 @@ def test_scene_file_reads_back_within_each_fields_quantisation_step(tmp_path):
         assert np.all(np.abs(back.positions[s] - scene.positions[s]) <= extent / 65535 / 2 + 1e-5)
         log_range = np.log(scene.scales[s]).max() - np.log(scene.scales[s]).min()
         assert np.all(np.abs(np.log(back.scales[s]) - np.log(scene.scales[s])) <= log_range / 255 / 2 + 1e-5)
-    # Three components on a 7-bit grid over +-1/sqrt2: q and -q are the same rotation.
-    dots = np.abs(np.sum(back.rotations * scene.rotations, axis=1))
-    assert np.all(dots > 0.9998)
+    # Three components on a 7-bit grid over +-1/sqrt2 stay within 2.5 degrees (FORMAT.md); q and -q are the same.
+    dots = np.clip(np.abs(np.sum(back.rotations * scene.rotations, axis=1)), 0, 1)
+    assert np.all(np.degrees(2 * np.arccos(dots)) <= 2.5)
     np.testing.assert_allclose(np.linalg.norm(back.rotations, axis=1), 1.0, atol=1e-9)
     assert np.all(np.abs(back.colours - scene.colours) <= 0.5 / 255 + 1e-9)
     assert np.all(np.abs(back.opacities - scene.opacities) <= 0.5 / 255 + 1e-9)
@@ -50,6 +50,8 @@ def test_scene_file_reads_back_within_each_fields_quantisation_step(tmp_path):
     (lambda d: d[:4] + bytes.fromhex("00000002") + d[8:], "version"),
     (lambda d: d[:-1], "bytes"),
     (lambda d: d[:40], "header"),
+    (lambda d: d[:8] + bytes.fromhex("00000000") + d[12:], "0 Splats"),
+    (lambda d: d[:80 + 24] + bytes.fromhex("00000001") + d[80 + 28:], "Chunk 0 holds Splats 1"),
 ])
 def test_damaged_scene_file_is_refused_with_its_reason(tmp_path, damage, reason):
     write_scene_file(_random_scene(10), tmp_path / "s.xsplat")

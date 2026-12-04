@@ -1,5 +1,6 @@
 """Test scenes: small synthetic Scenes, the same bytes every run, so the console's checks know what to expect."""
 
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -35,12 +36,10 @@ def write_test_scenes(out_dir: Path) -> list[Path]:
         scene = make()
         ply_path = out_dir / f"{name}.ply"
         write_ply(scene, ply_path)
-        source = read_ply(ply_path)
-        # The .ply carries no camera or background; those belong to the Test scene.
-        source.start_position = scene.start_position
-        source.start_target = scene.start_target
-        source.background = scene.background
+        # The .ply carries no Start camera or background; those belong to the Test scene.
+        from_ply = replace(read_ply(ply_path), start_position=scene.start_position,
+                           start_target=scene.start_target, background=scene.background)
         xsplat_path = out_dir / f"{name}.xsplat"
-        write_scene_file(source, xsplat_path)
+        write_scene_file(from_ply, xsplat_path)
         written += [ply_path, xsplat_path]
     return written

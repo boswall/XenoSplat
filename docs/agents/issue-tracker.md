@@ -9,7 +9,8 @@ Issues and specs for this repo live as markdown files in `.scratch/`.
 - Implementation issues are one file per ticket at `.scratch/<feature-slug>/issues/<NN>-<slug>.md`, numbered from `01`, never a single combined tickets file
 - State is recorded as a `Status:` line near the top of each issue file: `open`, `claimed`, `resolved` or `wontfix`
 - Comments and conversation history append to the bottom of the file under a `## Comments` heading
-- A ticket is resolved when the console's log shows its checks passing (see `AGENTS.md`, "Running and checking")
+- A ticket is resolved when the console's log shows its checks passing (see `AGENTS.md`, "Running and checking"); a
+  ticket with no console part (the converter alone) is resolved when its pytest passes
 
 ## Cross-repo work
 

@@ -32,6 +32,10 @@ assert HEADER.itemsize == 80 and CHUNK.itemsize == 48 and SPLAT.itemsize == 16
 _ROT_RANGE = 1.0 / np.sqrt(2.0)  # the three smallest components of a unit quaternion lie in [-1/sqrt2, 1/sqrt2]
 
 
+def _splats_offset(chunk_count: int) -> int:
+    return HEADER.itemsize + chunk_count * CHUNK.itemsize
+
+
 class SceneFileError(Exception):
     """A Scene file that doesn't match the format."""
 
@@ -106,11 +110,11 @@ def write_scene_file(scene: Scene, path: Path, chunk_size: int = DEFAULT_CHUNK_S
         # Quantise against the values as stored (float32), so that decoding reproduces the same grid.
         lo = positions[s].min(axis=0).astype(np.float32).astype(np.float64)
         hi = positions[s].max(axis=0).astype(np.float32).astype(np.float64)
-        llo = np.float64(np.float32(log_scales[s].min()))
-        lhi = np.float64(np.float32(log_scales[s].max()))
-        chunks[c] = (lo, hi, s.start, s.stop - s.start, llo, lhi, (0, 0))
+        log_scale_lo = np.float64(np.float32(log_scales[s].min()))
+        log_scale_hi = np.float64(np.float32(log_scales[s].max()))
+        chunks[c] = (lo, hi, s.start, s.stop - s.start, log_scale_lo, log_scale_hi, (0, 0))
         splats["position"][s] = _quantise(positions[s], lo, hi, 65535)
-        splats["scale"][s] = _quantise(log_scales[s], llo, lhi, 255)
+        splats["scale"][s] = _quantise(log_scales[s], log_scale_lo, log_scale_hi, 255)
     splats["rotation"] = _encode_rotations(np.asarray(scene.rotations, dtype=np.float64))
     splats["colour"][:, :3] = _unorm8(np.asarray(scene.colours))
     splats["colour"][:, 3] = _unorm8(np.asarray(scene.opacities))
@@ -128,21 +132,28 @@ def read_scene_file(path: Path) -> Scene:
         raise SceneFileError(f"{path}: wrong magic {header['magic']!r}")
     if header["version"] != VERSION:
         raise SceneFileError(f"{path}: version {header['version']}, expected {VERSION}")
-    n, chunk_count = int(header["splat_count"]), int(header["chunk_count"])
-    expected = HEADER.itemsize + chunk_count * CHUNK.itemsize + n * SPLAT.itemsize
+    n, chunk_count, chunk_size = int(header["splat_count"]), int(header["chunk_count"]), int(header["chunk_size"])
+    if n == 0 or chunk_size == 0 or chunk_count != -(-n // chunk_size):
+        raise SceneFileError(f"{path}: {n} Splats in Chunks of {chunk_size} can't make {chunk_count} Chunks")
+    expected = _splats_offset(chunk_count) + n * SPLAT.itemsize
     if len(data) != expected:
         raise SceneFileError(f"{path}: {len(data)} bytes, the header says {expected}")
 
     chunks = np.frombuffer(data, CHUNK, count=chunk_count, offset=HEADER.itemsize)
-    splats = np.frombuffer(data, SPLAT, count=n, offset=HEADER.itemsize + chunk_count * CHUNK.itemsize)
+    for c, chunk in enumerate(chunks):
+        first, count = int(chunk["first_splat"]), int(chunk["splat_count"])
+        if first != c * chunk_size or count != min(chunk_size, n - first):
+            raise SceneFileError(f"{path}: Chunk {c} holds Splats {first} to {first + count}, "
+                                 f"not {c * chunk_size} to {min(n, (c + 1) * chunk_size)}")
+    splats = np.frombuffer(data, SPLAT, count=n, offset=_splats_offset(chunk_count))
     positions = np.zeros((n, 3))
     scales = np.zeros((n, 3))
-    for ch in chunks:
-        s = slice(int(ch["first_splat"]), int(ch["first_splat"]) + int(ch["splat_count"]))
-        lo, hi = ch["box_min"].astype(np.float64), ch["box_max"].astype(np.float64)
+    for chunk in chunks:
+        s = slice(int(chunk["first_splat"]), int(chunk["first_splat"]) + int(chunk["splat_count"]))
+        lo, hi = chunk["box_min"].astype(np.float64), chunk["box_max"].astype(np.float64)
         positions[s] = _dequantise(splats["position"][s].astype(np.float64), lo, hi, 65535)
         scales[s] = np.exp(_dequantise(splats["scale"][s].astype(np.float64),
-                                       np.float64(ch["log_scale_min"]), np.float64(ch["log_scale_max"]), 255))
+                                       np.float64(chunk["log_scale_min"]), np.float64(chunk["log_scale_max"]), 255))
     return Scene(
         positions=positions,
         scales=scales,

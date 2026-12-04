@@ -16,8 +16,11 @@ _PLY_TYPES = {
     "float": "f4", "float32": "f4", "double": "f8", "float64": "f8",
 }
 
-_REQUIRED = ["x", "y", "z", "f_dc_0", "f_dc_1", "f_dc_2", "opacity",
-             "scale_0", "scale_1", "scale_2", "rot_0", "rot_1", "rot_2", "rot_3"]
+# The properties a training .ply carries for each Splat, degree-0 SH only, in the order write_ply writes them.
+TRAINING_PROPERTIES = ["x", "y", "z", "nx", "ny", "nz", "f_dc_0", "f_dc_1", "f_dc_2", "opacity",
+                       "scale_0", "scale_1", "scale_2", "rot_0", "rot_1", "rot_2", "rot_3"]
+# Normals are unused, so a Source may leave them out.
+_REQUIRED = [n for n in TRAINING_PROPERTIES if n not in ("nx", "ny", "nz")]
 
 
 class SourceError(Exception):
@@ -68,14 +71,17 @@ def read_ply(path: Path) -> Scene:
     order = "<" if fmt == "binary_little_endian" else ">"
     dtype = np.dtype([(n, order + t) for n, t in props])
     if len(body) < count * dtype.itemsize:
-        raise SourceError(f"{path}: truncated: {count} vertices need {count * dtype.itemsize} bytes")
+        raise SourceError(f"{path}: truncated: {count} Splats need {count * dtype.itemsize} bytes")
     v = np.frombuffer(body, dtype=dtype, count=count)
 
     def cols(*ns):
         return np.stack([v[n].astype(np.float64) for n in ns], axis=1)
 
     rotations = cols("rot_0", "rot_1", "rot_2", "rot_3")
-    rotations /= np.linalg.norm(rotations, axis=1, keepdims=True)
+    norms = np.linalg.norm(rotations, axis=1, keepdims=True)
+    if np.any(norms == 0):
+        raise SourceError(f"{path}: Splat {int(np.argmax(norms[:, 0] == 0))} has a zero rotation")
+    rotations /= norms
     return Scene(
         positions=cols("x", "y", "z"),
         scales=np.exp(cols("scale_0", "scale_1", "scale_2")),
@@ -88,9 +94,7 @@ def read_ply(path: Path) -> Scene:
 def write_ply(scene: Scene, path: Path) -> None:
     """Writes a Scene as a training-layout .ply (degree-0 SH only), the inverse of read_ply."""
     n = len(scene)
-    names = ["x", "y", "z", "nx", "ny", "nz", "f_dc_0", "f_dc_1", "f_dc_2", "opacity",
-             "scale_0", "scale_1", "scale_2", "rot_0", "rot_1", "rot_2", "rot_3"]
-    v = np.zeros(n, dtype=[(name, "<f4") for name in names])
+    v = np.zeros(n, dtype=[(name, "<f4") for name in TRAINING_PROPERTIES])
     for i, axis in enumerate("xyz"):
         v[axis] = scene.positions[:, i]
         v[f"scale_{i}"] = np.log(scene.scales[:, i])
@@ -100,5 +104,5 @@ def write_ply(scene: Scene, path: Path) -> None:
     o = np.clip(scene.opacities, 1e-6, 1 - 1e-6)
     v["opacity"] = np.log(o / (1 - o))
     header = "ply\nformat binary_little_endian 1.0\nelement vertex %d\n" % n
-    header += "".join(f"property float {name}\n" for name in names) + "end_header\n"
+    header += "".join(f"property float {name}\n" for name in TRAINING_PROPERTIES) + "end_header\n"
     Path(path).write_bytes(header.encode("ascii") + v.tobytes())

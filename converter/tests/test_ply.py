@@ -48,3 +48,11 @@ def test_truncated_ply_is_refused(tmp_path):
 
     with pytest.raises(SourceError, match="truncated"):
         read_ply(tmp_path / "s.ply")
+
+
+def test_ply_with_a_zero_rotation_is_refused(tmp_path):
+    row = [0.0] * len(TRAINING)
+    _training_ply(tmp_path / "s.ply", TRAINING, [row])
+
+    with pytest.raises(SourceError, match="Splat 0 has a zero rotation"):
+        read_ply(tmp_path / "s.ply")

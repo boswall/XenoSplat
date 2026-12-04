@@ -48,7 +48,8 @@ Coordinates are right-handed, Y up, in metres as the Source gives them.
 | 36     | f32     | `log_scale_max` | the largest                                                |
 | 40     | u32 × 2 | reserved        | 0                                                          |
 
-Chunks follow each other's Splats in order: Chunk *c* starts at `c × chunk_size`.
+Chunks follow each other's Splats in order: Chunk *c* starts at `c × chunk_size`, so `chunk_count` is
+`ceil(splat_count / chunk_size)`. A reader rejects a Chunk table that says otherwise.
 
 ## Splat (16 bytes)
 
@@ -75,4 +76,5 @@ positive. The 24-bit word holds:
 | 13–7  | the second                                                  |
 | 6–0   | the third                                                   |
 
-Each of the three is `(q − 64) / 63 × (1/√2)`. The largest is `sqrt(1 − a² − b² − c²)`.
+Each of the three is `(q − 64) / 63 × (1/√2)`. The largest is `sqrt(1 − a² − b² − c²)`. A decoded rotation lies
+within about 2° of the original (2.5° is the tested bound).
