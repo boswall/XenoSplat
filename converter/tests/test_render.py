@@ -2,9 +2,19 @@ import numpy as np
 import pytest
 
 from splatconv.cli import main
-from splatconv.render import read_expected_pixels
+from splatconv.pixels_file import read_expected_pixels
 from splatconv.scene import Scene
-from splatconv.scene_file import write_scene_file
+from splatconv.scene_file import read_scene_file, write_scene_file
+from splatconv.testscenes import TEST_SCENES
+
+
+def _render(scene_path, out_path, pixels, *options):
+    """Runs splatconv render on the pixels given, (x, y) pairs; returns the colours it expects there."""
+    args = ["render", str(scene_path), "-o", str(out_path), *options]
+    for x, y in pixels:
+        args += ["--pixel", f"{x},{y}"]
+    assert main(args) == 0
+    return read_expected_pixels(out_path)
 
 
 @pytest.fixture
@@ -21,7 +31,7 @@ def scenes(tmp_path):
 # 0.8 exp(-d² / (2 × 972.3)) and colour (255, 128, 64) × alpha.
 ONE_SPLAT_PIXELS = [
     ((640, 360), (204, 102, 51)),  # the centre: alpha 0.8, (204, 102.4, 51.2)
-    ((671, 360), (124, 62, 31)),  # 31 px right: alpha 0.4881, (124.5, 62.5, 31.2)
+    ((671, 360), (124, 62, 31)),  # 31 px right: alpha 0.4881, (124.45, 62.47, 31.24)
     ((702, 360), (28, 14, 7)),  # 62 px right, an edge: alpha 0.1108, (28.3, 14.2, 7.1)
     ((680, 400), (39, 20, 10)),  # 40 px right and down: alpha 0.1543, (39.4, 19.8, 9.9)
     # 100 px right is 3.21 sigma, past the cutoff: background, where the Gaussian alone would give (1.2, 0.6, 0.3)
@@ -31,19 +41,15 @@ ONE_SPLAT_PIXELS = [
 
 
 def test_one_splat_reference_render_matches_pixels_worked_by_hand(scenes, tmp_path):
-    args = ["render", str(scenes / "one_splat.xsplat"), "-o", str(tmp_path / "out.pixels")]
-    for (x, y), _ in ONE_SPLAT_PIXELS:
-        args += ["--pixel", f"{x},{y}"]
-    assert main(args) == 0
-
-    expected = read_expected_pixels(tmp_path / "out.pixels")
+    expected = _render(scenes / "one_splat.xsplat", tmp_path / "out.pixels", [xy for xy, _ in ONE_SPLAT_PIXELS])
 
     assert [(p.x, p.y) for p in expected.pixels] == [xy for xy, _ in ONE_SPLAT_PIXELS]
     assert [p.rgb for p in expected.pixels] == [rgb for _, rgb in ONE_SPLAT_PIXELS]
     # The Start camera, unless another is given.
-    np.testing.assert_allclose(expected.eye, [0, 0, 2])
-    np.testing.assert_allclose(expected.target, [0, 0, 0])
-    assert (expected.width, expected.height, expected.fov_y, expected.tolerance) == (1280, 720, 60.0, 4)
+    camera = expected.camera
+    np.testing.assert_allclose(camera.eye, [0, 0, 2])
+    np.testing.assert_allclose(camera.target, [0, 0, 0])
+    assert (camera.width, camera.height, camera.fov_y, expected.tolerance) == (1280, 720, 60.0, 4)
 
 
 def test_splats_blend_back_to_front_whatever_their_order_in_the_file(tmp_path):
@@ -61,10 +67,9 @@ def test_splats_blend_back_to_front_whatever_their_order_in_the_file(tmp_path):
     )
     write_scene_file(scene, tmp_path / "two.xsplat")
 
-    assert main(["render", str(tmp_path / "two.xsplat"), "-o", str(tmp_path / "two.pixels"),
-                 "--pixel", "640,360"]) == 0
+    expected = _render(tmp_path / "two.xsplat", tmp_path / "two.pixels", [(640, 360)])
 
-    assert read_expected_pixels(tmp_path / "two.pixels").pixels[0].rgb == (102, 0, 128)
+    assert expected.pixels[0].rgb == (102, 0, 128)
 
 
 def test_a_rotated_splat_is_stretched_along_its_turned_axis(tmp_path):
@@ -83,26 +88,20 @@ def test_a_rotated_splat_is_stretched_along_its_turned_axis(tmp_path):
         ((671, 360), (28, 14, 7)),  # 31 px right: alpha 0.8 exp(-31² / (2 × 243.3)) = 0.1110
         ((702, 360), (0, 0, 0)),  # 62 px right: alpha 0.0003, under 1/255
     ]
-    args = ["render", str(tmp_path / "long.xsplat"), "-o", str(tmp_path / "long.pixels")]
-    for (x, y), _ in pixels:
-        args += ["--pixel", f"{x},{y}"]
-    assert main(args) == 0
+    expected = _render(tmp_path / "long.xsplat", tmp_path / "long.pixels", [xy for xy, _ in pixels])
 
-    assert [p.rgb for p in read_expected_pixels(tmp_path / "long.pixels").pixels] == [rgb for _, rgb in pixels]
+    assert [p.rgb for p in expected.pixels] == [rgb for _, rgb in pixels]
 
 
 def test_render_takes_a_camera_other_than_the_start_camera(scenes, tmp_path):
     # From (0.5, 0.25, 2) looking straight down -Z, the Splat at the origin is 0.5 m left and 0.25 m below the axis:
     # x = 640 - 311.77 × 0.5 = 484.1, y = 360 + 311.77 × 0.25 = 437.9 (screen y grows down).
-    assert main(["render", str(scenes / "one_splat.xsplat"), "-o", str(tmp_path / "moved.pixels"),
-                 "--eye", "0.5,0.25,2", "--target", "0.5,0.25,0", "--fov", "60",
-                 "--pixel", "484,438", "--pixel", "640,360"]) == 0
-
-    expected = read_expected_pixels(tmp_path / "moved.pixels")
+    expected = _render(scenes / "one_splat.xsplat", tmp_path / "moved.pixels", [(484, 438), (640, 360)],
+                       "--eye", "0.5,0.25,2", "--target", "0.5,0.25,0")
 
     assert [p.rgb for p in expected.pixels] == [(204, 102, 51), (0, 0, 0)]
-    np.testing.assert_allclose(expected.eye, [0.5, 0.25, 2])
-    np.testing.assert_allclose(expected.target, [0.5, 0.25, 0])
+    np.testing.assert_allclose(expected.camera.eye, [0.5, 0.25, 2])
+    np.testing.assert_allclose(expected.camera.target, [0.5, 0.25, 0])
 
 
 def test_one_splat_expected_pixels_file_is_big_endian_at_the_format_specs_offsets(scenes):
@@ -131,3 +130,13 @@ def test_one_splat_expected_pixels_file_is_big_endian_at_the_format_specs_offset
     assert any(pixels.get(xy) == (28, 14, 7) for xy in edges), pixels
     beyond_cutoff = [xy for xy in pixels if np.hypot(xy[0] - 640, xy[1] - 360) > 3 * 31.2 * np.sqrt(2)]
     assert beyond_cutoff and all(pixels[xy] == (0, 0, 0) for xy in beyond_cutoff), pixels
+
+
+def test_every_test_scene_checks_some_background_and_some_splat(scenes):
+    for name in TEST_SCENES:
+        # A Scene file stores its background as 8-bit colours, so scaling back is exact.
+        background = tuple(int(round(c * 255)) for c in read_scene_file(scenes / f"{name}.xsplat").background)
+        colours = [p.rgb for p in read_expected_pixels(scenes / f"{name}.pixels").pixels]
+
+        assert background in colours, name
+        assert any(c != background for c in colours), name

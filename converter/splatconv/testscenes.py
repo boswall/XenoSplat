@@ -6,7 +6,9 @@ from pathlib import Path
 import numpy as np
 
 from splatconv.ply import read_ply, write_ply
-from splatconv.render import Camera, reference_pixels, write_expected_pixels
+from splatconv.camera import Camera
+from splatconv.pixels_file import write_expected_pixels
+from splatconv.render import reference_pixels
 from splatconv.scene import Scene
 from splatconv.scene_file import read_scene_file, write_scene_file
 
@@ -46,7 +48,7 @@ def write_test_scenes(out_dir: Path) -> list[Path]:
         # Rendered from the Scene file, so that the pixels expected are those of the values the console reads.
         stored = read_scene_file(xsplat_path)
         pixels_path = out_dir / f"{name}.pixels"
-        write_expected_pixels(reference_pixels(stored, Camera(stored.start_position, stored.start_target)),
+        write_expected_pixels(reference_pixels(stored, Camera.start(stored)),
                               pixels_path)
         written += [ply_path, xsplat_path, pixels_path]
     return written

@@ -96,7 +96,7 @@ length.
 | 12     | u32     | `height`      | its height, 720                                                      |
 | 16     | f32 × 3 | `eye`         | the camera's position                                                |
 | 28     | f32 × 3 | `target`      | the point it looks at                                                |
-| 40     | f32     | `fov_y`       | vertical field of view, degrees                                      |
+| 40     | f32     | `fov_y`       | vertical field of view, degrees: 60                                  |
 | 44     | f32     | `near`        | near plane, metres of view depth                                     |
 | 48     | f32     | `far`         | far plane                                                            |
 | 52     | u32     | `tolerance`   | how far each 8-bit channel may stray and still pass, 4               |
@@ -116,9 +116,9 @@ length.
 the centre and a pixel 2σ out along each of the ellipse's axes (an edge); then whichever of the frame's corners and
 edge midpoints (8 px in) and its centre no Splat drew (the background).
 
-## The model
+## Drawing rules
 
-The Reference renderer and the viewer draw the same model, so that a pixel outside the tolerance means a bug.
+The Reference renderer and the viewer draw by the same rules, so that a pixel outside the tolerance means a bug.
 
 - **Camera.** Right-handed: forward is `normalize(target − eye)`, right is `normalize(forward × +Y)`, up is
   `right × forward`. No roll; a camera looking straight up or down is refused. A point's view coordinates are
@@ -142,3 +142,6 @@ The Reference renderer and the viewer draw the same model, so that a pixel outsi
   (no linearisation). The 8-bit result is `floor(255 × frame + 0.5)`; the renderer keeps full precision between Splats,
   where the console's 8-bit target rounds after each, which the tolerance covers.
 - **Values** are the Scene file's, as decoded per the sections above, never the Source's.
+
+Two of these rules can't fail a check at the ±4/255 tolerance in every Scene: alpha at 3σ is at most
+255 × e^−4.5 ≈ 2.8/255, so the cutoff never shows, and the dilation shows only on Splats near a pixel across.

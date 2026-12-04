@@ -3,7 +3,9 @@
 import argparse
 import sys
 
-from splatconv.render import FAR, FOV_Y, NEAR, Camera, reference_pixels, write_expected_pixels
+from splatconv.camera import FAR, NEAR, Camera
+from splatconv.pixels_file import write_expected_pixels
+from splatconv.render import reference_pixels
 from splatconv.scene_file import SceneFileError, read_scene_file
 from splatconv.testscenes import write_test_scenes
 
@@ -37,7 +39,6 @@ def main(argv: list[str] | None = None) -> int:
     render.add_argument("-o", "--out", required=True, help="the expected-pixels file to write (.pixels)")
     render.add_argument("--eye", type=_floats(3), help="x,y,z of the camera (default: the Start camera's)")
     render.add_argument("--target", type=_floats(3), help="x,y,z it looks at (default: the Start camera's)")
-    render.add_argument("--fov", type=float, default=FOV_Y, help="vertical field of view, degrees")
     render.add_argument("--near", type=float, default=NEAR, help="near plane, metres")
     render.add_argument("--far", type=float, default=FAR, help="far plane, metres")
     render.add_argument("--pixel", type=_pixel, action="append",
@@ -50,9 +51,7 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "render":
         try:
             scene = read_scene_file(args.scene)
-            camera = Camera(eye=args.eye if args.eye is not None else scene.start_position,
-                            target=args.target if args.target is not None else scene.start_target,
-                            fov_y=args.fov, near=args.near, far=args.far)
+            camera = Camera.start(scene, eye=args.eye, target=args.target, near=args.near, far=args.far)
             write_expected_pixels(reference_pixels(scene, camera, args.pixel), args.out)
         except (SceneFileError, ValueError, OSError) as e:
             print(f"splatconv: {e}", file=sys.stderr)

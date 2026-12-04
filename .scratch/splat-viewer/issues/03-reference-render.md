@@ -21,3 +21,6 @@
   seen to fail with the model broken: no cutoff, reversed sort, no rotation, flipped screen y.
 - The 0.3 px² dilation is below 8-bit resolution for the one-Splat scene, so no test catches its absence yet. The
   stretched Test scenes (ticket 06), with Splats thinner than a pixel, are where it shows.
+- Review fixes: the file format moved to `splatconv/pixels_file.py` and the camera to `splatconv/camera.py`; each
+  Test scene's file is tested for a background pixel; `--fov` dropped (the spec fixes 60°). The ±3σ cutoff can never
+  fail a check at ±4/255 (alpha at 3σ is at most 2.8/255), as `FORMAT.md` now says; noted on ticket 04.

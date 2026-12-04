@@ -12,3 +12,10 @@
 - [ ] Every call that can fail logs its name and NTSTATUS as `0x%08X`
 
 Console runs: `docs/console-runs.md` (FTP to Aurora, the user launches the title).
+
+## Comments
+
+- 2026-12-04, from ticket 03: for the one-Splat scene, a missing 0.3 px² dilation or ±3σ cutoff moves no pixel past
+  ±4/255 (`converter/FORMAT.md`, "Drawing rules"), so neither makes a usable broken build here. Break something
+  visible instead (Jacobian sign, a scale off by 2, colour order); the dilation becomes checkable with ticket 06's
+  thin Splats.

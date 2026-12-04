@@ -38,8 +38,14 @@ The viewpoint a **Scene file** opens at, chosen by the converter.
 _Avoid_: default view, spawn
 
 **Reference render**:
-The PC's rendering of a **Test scene** from a fixed camera, giving the pixels the console's checks expect.
+The PC's rendering of a **Scene file** (usually a **Test scene**) from a given camera, by the viewer's drawing rules,
+giving the pixels the console's checks expect.
 _Avoid_: golden image, expected frame
+
+**Expected-pixels file**:
+A **Reference render** cut down for the console: the camera, a tolerance, and the pixels to check with their expected
+colours (`.pixels`).
+_Avoid_: golden file, reference image
 
 **Draw record**:
 A **Splat** as the GPU reads it, expanded from the **Scene file** at load and copied each sort into draw order.
