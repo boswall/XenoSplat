@@ -1,0 +1,26 @@
+"""The in-memory Scene: plain float values, whatever file it came from."""
+
+from dataclasses import dataclass, field
+
+import numpy as np
+
+
+@dataclass
+class Scene:
+    """Splats as parallel arrays, plus what the viewer needs to open the Scene.
+
+    positions (N, 3) in metres, right-handed, Y up; scales (N, 3) linear standard deviations; rotations (N, 4) unit
+    quaternions (w, x, y, z); colours (N, 3) base colour in display space, 0 to 1; opacities (N,) 0 to 1.
+    """
+
+    positions: np.ndarray
+    scales: np.ndarray
+    rotations: np.ndarray
+    colours: np.ndarray
+    opacities: np.ndarray
+    start_position: np.ndarray = field(default_factory=lambda: np.zeros(3))
+    start_target: np.ndarray = field(default_factory=lambda: np.array([0.0, 0.0, -1.0]))
+    background: np.ndarray = field(default_factory=lambda: np.zeros(3))
+
+    def __len__(self) -> int:
+        return len(self.positions)

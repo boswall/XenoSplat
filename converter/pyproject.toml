@@ -1,0 +1,12 @@
+[project]
+name = "splatconv"
+version = "0.1.0"
+description = "Converts Gaussian splat Sources into Scene files for the Xbox 360 viewer"
+requires-python = ">=3.11"
+dependencies = ["numpy"]
+
+[project.scripts]
+splatconv = "splatconv.cli:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

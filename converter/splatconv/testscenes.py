@@ -1,0 +1,46 @@
+"""Test scenes: small synthetic Scenes, the same bytes every run, so the console's checks know what to expect."""
+
+from pathlib import Path
+
+import numpy as np
+
+from splatconv.ply import read_ply, write_ply
+from splatconv.scene import Scene
+from splatconv.scene_file import write_scene_file
+
+
+def one_splat() -> Scene:
+    """One round Splat at the origin, seen from 2 m along +Z."""
+    return Scene(
+        positions=np.array([[0.0, 0.0, 0.0]]),
+        scales=np.array([[0.1, 0.1, 0.1]]),
+        rotations=np.array([[1.0, 0.0, 0.0, 0.0]]),
+        colours=np.array([[1.0, 0.5, 0.25]]),
+        opacities=np.array([0.8]),
+        start_position=np.array([0.0, 0.0, 2.0]),
+        start_target=np.array([0.0, 0.0, 0.0]),
+        background=np.array([0.0, 0.0, 0.0]),
+    )
+
+
+TEST_SCENES = {"one_splat": one_splat}
+
+
+def write_test_scenes(out_dir: Path) -> list[Path]:
+    """Writes each Test scene as a training .ply and, through the .ply reader, as a Scene file."""
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    written = []
+    for name, make in TEST_SCENES.items():
+        scene = make()
+        ply_path = out_dir / f"{name}.ply"
+        write_ply(scene, ply_path)
+        source = read_ply(ply_path)
+        # The .ply carries no camera or background; those belong to the Test scene.
+        source.start_position = scene.start_position
+        source.start_target = scene.start_target
+        source.background = scene.background
+        xsplat_path = out_dir / f"{name}.xsplat"
+        write_scene_file(source, xsplat_path)
+        written += [ply_path, xsplat_path]
+    return written
