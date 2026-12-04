@@ -12,3 +12,8 @@
 - [ ] The title ends only on Back
 
 Console runs go over FTP with the user launching the title until `../lab/.scratch/deploy-launch-log/issues/01-deploy-launch-collect-log.md` makes them hands-off; it is not a blocker.
+
+## Comments
+
+- The title is `viewer/` (target `splat`, so `splat.xex` and `splat.log`). It builds clean; `-DVIEWER_BREAK=ON` builds
+  a broken variant that applies alpha twice. Waiting on a console run of both before this is resolved.
