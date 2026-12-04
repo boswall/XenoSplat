@@ -6,8 +6,9 @@ from pathlib import Path
 import numpy as np
 
 from splatconv.ply import read_ply, write_ply
+from splatconv.render import Camera, reference_pixels, write_expected_pixels
 from splatconv.scene import Scene
-from splatconv.scene_file import write_scene_file
+from splatconv.scene_file import read_scene_file, write_scene_file
 
 
 def one_splat() -> Scene:
@@ -28,7 +29,8 @@ TEST_SCENES = {"one_splat": one_splat}
 
 
 def write_test_scenes(out_dir: Path) -> list[Path]:
-    """Writes each Test scene as a training .ply and, through the .ply reader, as a Scene file."""
+    """Writes each Test scene as a training .ply, through the .ply reader as a Scene file, and that Scene file's
+    Reference render from its Start camera as an expected-pixels file."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     written = []
@@ -41,5 +43,10 @@ def write_test_scenes(out_dir: Path) -> list[Path]:
                            start_target=scene.start_target, background=scene.background)
         xsplat_path = out_dir / f"{name}.xsplat"
         write_scene_file(from_ply, xsplat_path)
-        written += [ply_path, xsplat_path]
+        # Rendered from the Scene file, so that the pixels expected are those of the values the console reads.
+        stored = read_scene_file(xsplat_path)
+        pixels_path = out_dir / f"{name}.pixels"
+        write_expected_pixels(reference_pixels(stored, Camera(stored.start_position, stored.start_target)),
+                              pixels_path)
+        written += [ply_path, xsplat_path, pixels_path]
     return written

@@ -78,3 +78,67 @@ positive. The 24-bit word holds:
 
 Each of the three is `(q − 64) / 63 × (1/√2)`. The largest is `sqrt(1 − a² − b² − c²)`. A decoded rotation lies
 within about 2° of the original (2.5° is the tested bound).
+
+# Expected-pixels file (`.pixels`), version 1
+
+A **Reference render** of a Scene file from one camera, cut down to the pixels a check run reads back. `splatconv
+render` writes one; `splatconv testscenes` writes `<name>.pixels` beside each Test scene, from its Start camera. Every
+multi-byte field is **big-endian**. The file is exactly `64 + 8 × pixel_count` bytes; a reader rejects any other
+length.
+
+## Header (64 bytes)
+
+| Offset | Type    | Field         | Meaning                                                              |
+|--------|---------|---------------|----------------------------------------------------------------------|
+| 0      | 4 bytes | `magic`       | `XPIX`                                                               |
+| 4      | u32     | `version`     | 1                                                                    |
+| 8      | u32     | `width`       | the frame's width in pixels, 1280                                    |
+| 12     | u32     | `height`      | its height, 720                                                      |
+| 16     | f32 × 3 | `eye`         | the camera's position                                                |
+| 28     | f32 × 3 | `target`      | the point it looks at                                                |
+| 40     | f32     | `fov_y`       | vertical field of view, degrees                                      |
+| 44     | f32     | `near`        | near plane, metres of view depth                                     |
+| 48     | f32     | `far`         | far plane                                                            |
+| 52     | u32     | `tolerance`   | how far each 8-bit channel may stray and still pass, 4               |
+| 56     | u32     | `pixel_count` | pixels listed                                                        |
+| 60     | u32     | reserved      | 0                                                                    |
+
+## Pixel (8 bytes)
+
+| Offset | Type  | Field | Meaning                                                    |
+|--------|-------|-------|------------------------------------------------------------|
+| 0      | u16   | `x`   | column, 0 at the left                                      |
+| 2      | u16   | `y`   | row, 0 at the top                                          |
+| 4      | u8 ×3 | `rgb` | the expected colour, R, G, B in display space              |
+| 7      | u8    |       | 0                                                          |
+
+`render` checks the pixels given with `--pixel`, or else chooses them: for up to 32 Splats spread through the Scene,
+the centre and a pixel 2σ out along each of the ellipse's axes (an edge); then whichever of the frame's corners and
+edge midpoints (8 px in) and its centre no Splat drew (the background).
+
+## The model
+
+The Reference renderer and the viewer draw the same model, so that a pixel outside the tolerance means a bug.
+
+- **Camera.** Right-handed: forward is `normalize(target − eye)`, right is `normalize(forward × +Y)`, up is
+  `right × forward`. No roll; a camera looking straight up or down is refused. A point's view coordinates are
+  `(x, y, d)` along right, up and forward. The focal length is `f = height / 2 / tan(fov_y / 2)` pixels, the same
+  across and down.
+- **Pixel centres sit on whole coordinates**, as on the console (D3D9's convention). A point projects to
+  `(width / 2 + f x / d, height / 2 − f y / d)`; row 0 is the top.
+- **Clipping.** A Splat is drawn only if its centre's view depth lies strictly between `near` and `far`. Its whole
+  quad takes the centre's depth, so it is kept or dropped whole.
+- **Shape.** The 3D covariance is `R S Sᵀ Rᵀ`, R from the rotation quaternion and S the diagonal of the scales. It goes
+  to view space and is projected with the Jacobian at the centre,
+  `J = [[f/d, 0, −f x/d²], [0, −f/d, f y/d²]]` (no clamping of x/d or y/d). Then 0.3 px² is added to both diagonal
+  entries of the 2D covariance (the dilation; opacity isn't compensated for it).
+- **Extent.** The quad lies along the 2D covariance's eigenvectors and reaches 3σ along each, σ the square root of
+  that axis's eigenvalue: a pixel is covered when its offset is within ±3σ along **both** axes (a rectangle, not an
+  ellipse).
+- **Alpha.** `alpha = opacity × exp(−(a² + b²) / 2)`, `a` and `b` the offset in σ along the two axes. A pixel with
+  alpha below 1/255 is left alone.
+- **Blending.** Splats are drawn in order of the centre's view depth, farthest first (equal depths keep the file's
+  order), over a frame cleared to the background: `frame = colour × alpha + frame × (1 − alpha)`, in display space
+  (no linearisation). The 8-bit result is `floor(255 × frame + 0.5)`; the renderer keeps full precision between Splats,
+  where the console's 8-bit target rounds after each, which the tolerance covers.
+- **Values** are the Scene file's, as decoded per the sections above, never the Source's.

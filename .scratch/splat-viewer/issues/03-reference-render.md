@@ -4,8 +4,20 @@
 
 **Blocked by:** 02
 
-**Status:** open
+**Status:** resolved
 
-- [ ] The one-Splat Test scene's Reference render matches pixels worked out by hand in the test
-- [ ] The expected-pixels file's layout is in the format spec and a test checks it
-- [ ] The pixels chosen for each Test scene include the centre, an edge and the background
+- [x] The one-Splat Test scene's Reference render matches pixels worked out by hand in the test
+- [x] The expected-pixels file's layout is in the format spec and a test checks it
+- [x] The pixels chosen for each Test scene include the centre, an edge and the background
+
+## Comments
+
+- 2026-12-04: `splatconv render` and `splatconv/render.py`. `testscenes` now writes `<name>.pixels` beside each Test
+  scene, rendered from the Scene file as stored. The expected-pixels layout and the full model (camera, pixel
+  centres on whole coordinates, clipping on the centre's depth, Jacobian, rectangular ±3σ quad along the ellipse's
+  axes, rounding) are in `converter/FORMAT.md`; ticket 04's vertex shader has to match that section.
+- Hand-worked tests: the one-Splat scene (centre, 1σ, edge, diagonal, past the cutoff, corner), back-to-front order
+  with the front Splat stored first, a Splat turned 90° about Z, and a camera other than the Start camera. Each was
+  seen to fail with the model broken: no cutoff, reversed sort, no rotation, flipped screen y.
+- The 0.3 px² dilation is below 8-bit resolution for the one-Splat scene, so no test catches its absence yet. The
+  stretched Test scenes (ticket 06), with Splats thinner than a pixel, are where it shows.
