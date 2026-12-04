@@ -10,4 +10,4 @@
 - [ ] The missing-Scene and ambiguous-Scene cases are run on the console
 - [ ] A pytest checks that each broken file really is broken in the way it names
 
-Console runs go over FTP with the user launching the title until `../lab/.scratch/deploy-launch-log/issues/01-deploy-launch-collect-log.md` makes them hands-off; it is not a blocker.
+Console runs: `docs/console-runs.md` (FTP to Aurora, the user launches the title).

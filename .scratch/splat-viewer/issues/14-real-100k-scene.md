@@ -10,4 +10,4 @@
 - [ ] Each tuning step's before/after `bench:` lines are recorded in this ticket
 - [ ] Every Test scene still passes its check run after tuning
 
-Console runs go over FTP with the user launching the title until `../lab/.scratch/deploy-launch-log/issues/01-deploy-launch-collect-log.md` makes them hands-off; it is not a blocker.
+Console runs: `docs/console-runs.md` (FTP to Aurora, the user launches the title).

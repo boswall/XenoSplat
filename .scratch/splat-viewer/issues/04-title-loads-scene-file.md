@@ -11,4 +11,4 @@
 - [ ] Both ways of naming the Scene (`scene.txt`, the only `.xsplat`) are exercised on the console
 - [ ] Every call that can fail logs its name and NTSTATUS as `0x%08X`
 
-Console runs go over FTP with the user launching the title until `../lab/.scratch/deploy-launch-log/issues/01-deploy-launch-collect-log.md` makes them hands-off; it is not a blocker.
+Console runs: `docs/console-runs.md` (FTP to Aurora, the user launches the title).

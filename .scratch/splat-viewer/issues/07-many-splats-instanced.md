@@ -10,4 +10,4 @@
 - [ ] A Test scene with more than 10,922 Splats (more than one piece) passes a check run
 - [ ] On the console, the 10k-Splat scene holds 60 fps per its `perf:` lines; the figures are recorded in this ticket
 
-Console runs go over FTP with the user launching the title until `../lab/.scratch/deploy-launch-log/issues/01-deploy-launch-collect-log.md` makes them hands-off; it is not a blocker.
+Console runs: `docs/console-runs.md` (FTP to Aurora, the user launches the title).

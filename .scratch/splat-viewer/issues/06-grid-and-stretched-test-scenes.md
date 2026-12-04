@@ -10,4 +10,4 @@
 - [ ] The stretched scene was seen to fail with the quaternion's components deliberately swapped
 - [ ] Both Test scenes are byte-identical across `testscenes` runs
 
-Console runs go over FTP with the user launching the title until `../lab/.scratch/deploy-launch-log/issues/01-deploy-launch-collect-log.md` makes them hands-off; it is not a blocker.
+Console runs: `docs/console-runs.md` (FTP to Aurora, the user launches the title).

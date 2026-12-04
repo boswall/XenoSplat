@@ -14,8 +14,8 @@ xsdk and its toolchain are set up on this machine.
 
 ## Rules
 
-- The viewer must not depend on `../lab` at runtime. Use the lab only to deploy, capture and benchmark during
-  development. Anything the viewer needs from the lab gets a ticket in `../lab/.scratch/`.
+- The viewer runs on its own. Console runs use xsdk's tools and FTP, with the user launching the title:
+  `docs/console-runs.md`. `../lab` isn't used.
 - Expected scale: 10k splats at 60 fps is easy; 50k–100k at 30 fps needs optimisation; 250k+ needs LOD and streaming.
   The bottleneck to expect is CPU sorting and feeding the GPU, not rasterisation.
 
@@ -64,9 +64,9 @@ You can't see the screen. A title proves itself through its log, `<title>.log`, 
 - `exit: status <n>` is the last line. A log that stops before it means a hang or a crash at that point.
 
 A change is done when the console's log shows its checks passing. Make each check able to fail: build it broken on
-purpose once and see it fail. Check drawing by reading back pixels of a resolved frame, as the samples do. To deploy
-and read logs, use the lab's tools once they exist; until then, the FTP commands in `../AGENTS.md`, or ask the user for a
-run and say what they should see and do.
+purpose once and see it fail. Check drawing by reading back pixels of a resolved frame, as the samples do. To deploy,
+ask the user for a run, and read the log, follow `docs/console-runs.md`. Run from the console's hard disk: logging on
+the USB stick costs about 230 times as much a line.
 
 ### Rules the console enforces without a word
 

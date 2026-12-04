@@ -103,8 +103,8 @@ The target is a 100k-Splat Scene at a steady 30 fps.
     the PC.
 38. As a developer, I want each pixel check to log the expected and the actual colour when it fails, so that I can tell
     a small tolerance miss from a wrong draw.
-39. As a developer, I want the log to end with `checks: <n> passed, <m> failed` and `exit: status <n>`, so that the
-    lab's tools and I can read the result from one place.
+39. As a developer, I want the log to end with `checks: <n> passed, <m> failed` and `exit: status <n>`, so that an
+    agent and I can read the result from one place.
 40. As a developer, I want a `perf:` line every 5 seconds with the visible Splat count and the frame, sort, copy and GPU
     times, so that I can watch cost while flying.
 41. As a developer, I want `bench.txt` beside the title to start a Benchmark: a fixed orbit around the Start camera for
@@ -112,9 +112,10 @@ The target is a 100k-Splat Scene at a steady 30 fps.
     changes.
 42. As a developer, I want the Benchmark to wait for Back at the end, as every run does, so that the title never ends
     on its own while the Guide may be open.
-43. As a developer, I want to deploy, launch and collect a run's log with one lab command once the lab provides it, so
-    that checking a change needs no hands on the console.
-44. As a developer, I want the FTP commands to keep working as a fallback, so that work isn't blocked on the lab.
+43. As a developer, I want an agent to deploy a build over FTP, ask me to launch it, and read its log over the
+    network, so that checking a change takes one launch from me.
+44. As a developer, I want the run steps written down in one place (`docs/console-runs.md`), so that any agent can do
+    them.
 
 ### Building it in stages
 
@@ -130,7 +131,7 @@ The target is a 100k-Splat Scene at a steady 30 fps.
 - The CPU culls Chunks and depth-sorts Splats; the GPU projects each Splat (ADR 0002). The viewer copies Draw
   records into draw order each sort; it does not fetch Splats by index from a texture.
 - Splats carry a base colour only; spherical harmonics beyond degree 0 are dropped by the converter (ADR 0001).
-- The viewer depends on the lab only at development time.
+- The viewer depends on nothing but xsdk; console runs use xsdk's tools (`docs/console-runs.md`).
 
 ### Scene file (`.xsplat`), version 1
 
@@ -220,9 +221,8 @@ The target is a 100k-Splat Scene at a steady 30 fps.
 
 ## Further Notes
 
-- Deploying, launching and collecting logs automatically is the lab's job:
-  `../lab/.scratch/deploy-launch-log/issues/01-deploy-launch-collect-log.md`. Tickets that need hands-off runs list it
-  under `Blocked by:`; until then runs go over FTP, launched by the user.
+- Console runs use xsdk's tools and FTP, launched by the user (`docs/console-runs.md`). Hands-off launching was
+  dropped on 2026-12-04: the lab detour cost more than the launch it saved.
 - Stages in `AGENTS.md` still apply. This spec covers stages 1–5 and lays the measurements for stage 6. The 10k-at-60
   fps milestone comes before the sort is optimised.
 - Optimisation in stage 6 uses AltiVec (`vec_*`); VMX128's own instructions aren't reachable from GCC.

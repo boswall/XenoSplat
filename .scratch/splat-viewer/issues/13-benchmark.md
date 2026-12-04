@@ -7,7 +7,7 @@
 **Status:** open
 
 - [ ] Two Benchmarks of the same Scene give `bench:` lines whose medians agree within a few percent
-- [ ] The `bench:` line's format is documented where the lab's tools will find it
+- [ ] The `bench:` line's format is documented in `docs/console-runs.md`
 - [ ] The title still ends only on Back
 
-Console runs go over FTP with the user launching the title until `../lab/.scratch/deploy-launch-log/issues/01-deploy-launch-collect-log.md` makes them hands-off; it is not a blocker.
+Console runs: `docs/console-runs.md` (FTP to Aurora, the user launches the title).

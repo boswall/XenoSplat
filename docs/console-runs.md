@@ -1,0 +1,106 @@
+# Running the viewer on the console
+
+How to get a build of the viewer onto the console, run it, and read what it logged. Use xsdk's tools for this
+(`../xsdk/tools/net_log.py`, plus curl for FTP); nothing else is needed. The user launches each run from Aurora,
+because the PC can't launch a title.
+
+## Once: set up
+
+1. **Aurora's FTP server.** Aurora, the dashboard the softmod loads, serves FTP while it's running. The user finds
+   the console's address on Aurora's screen and the login in Aurora's settings. Keep all three in the environment
+   (`X360_HOST`, `X360_USER`, `X360_PASS`), never in a repo.
+
+2. **The drive's name on the FTP server.** List the root and use the hard disk's name below. This doc assumes `Hdd1`
+   until that listing confirms it:
+
+   ```sh
+   curl ftp://$X360_HOST/ --user $X360_USER:$X360_PASS
+   ```
+
+3. **The log port.** Open UDP 7371 on this PC so the log can stream here:
+
+   ```sh
+   sudo firewall-cmd --add-port=7371/udp            # add --permanent to keep it after a reboot
+   ```
+
+### Run from the hard disk, not the USB stick
+
+On the USB stick (FAT32), each log line cost 71 ms, against 0.31 ms on the hard disk (`xsdk_test`, 2026-12-04;
+`../xsdk/docs/HARDWARE.md`, "What a line costs"). That's enough to wreck any timing the viewer logs. Three of xsdk's
+own file checks also fail there, because they expect the hard disk's filesystem (FATX). Put every run in one folder on
+the hard disk: `Hdd1/splat/`.
+
+## Each run
+
+### 1. Build
+
+```sh
+cmake --build viewer/build          # makes viewer/build/splat.xex
+```
+
+### 2. Put the files beside the .xex
+
+The title reads its inputs from beside the `.xex`: `scene.txt` naming the Scene file, the `.xsplat` itself, an
+expected-pixels file for pixel checks, and `bench.txt` for a Benchmark. Add `net_log.txt` to stream the log, holding
+this PC's address and the port:
+
+```sh
+PC=$(ip -4 route get 1.1.1.1 | grep -oP 'src \K[0-9.]+')
+echo "$PC 7371" > /tmp/net_log.txt
+```
+
+Upload what changed. A Scene file can be tens of MB, so skip it when it hasn't changed since the last run:
+
+```sh
+for f in viewer/build/splat.xex /tmp/net_log.txt <scene.txt, .xsplat, ... as this run needs>; do
+  curl -sS -T "$f" --ftp-create-dirs ftp://$X360_HOST/Hdd1/splat/ --user $X360_USER:$X360_PASS
+done
+```
+
+A file the title doesn't need any more (an old `bench.txt`) stays on the console until it's deleted:
+`curl ftp://$X360_HOST/ --user $X360_USER:$X360_PASS -Q "DELE Hdd1/splat/bench.txt"`.
+
+### 3. Listen, then ask for the launch
+
+Start the listener before the title starts, so no line is missed. Give it an upper bound: it runs until stopped
+otherwise.
+
+```sh
+python3 ../xsdk/tools/net_log.py --out net_log --seconds 300 &
+```
+
+Then ask the user, saying exactly what to launch and what to do:
+
+> Launch `Hdd1/splat/splat.xex` from Aurora's file browser. Wait for the frame, then press Back to end it.
+
+Say anything else the run needs as well, such as "fly around for 10 seconds" or "leave it for the benchmark's 30
+seconds".
+
+### 4. Read the result
+
+Each run lands in its own file in `net_log/`, byte for byte the log the title writes beside its `.xex`:
+
+```sh
+LOG=$(ls -t net_log/*.log | head -1)
+grep -E '^(FAIL:|checks:|bench:|exit:)' "$LOG"
+```
+
+- `checks: <n> passed, 0 failed` and `exit: status 0`: the run passed.
+- `FAIL:` lines say what broke. A call that failed logs its name and its NTSTATUS as `0x%08X`.
+- **No `exit:` line** means the title hung or crashed after the last line, or is still waiting for Back. Ask the
+  user which. A GPU hang may need a power cycle.
+- `net_log.py` reports lines lost on the way (`lines <n> to <m> never came`). When it does, read the whole log from
+  the console instead:
+
+  ```sh
+  curl -sS ftp://$X360_HOST/Hdd1/splat/splat.log --user $X360_USER:$X360_PASS
+  ```
+
+  xsdk can read the log while the title runs, but whether Aurora's FTP server answers during a run hasn't been tried
+  yet. Fetch it after the title ends until that's settled.
+
+## Without FTP: the USB stick
+
+Until FTP is set up, the user copies the files to the stick's `apps/xsplat/<title>/`, moves the stick to the console,
+and launches from there. `net_log.txt` still streams the log, so steps 3 and 4 work the same. Treat any timing from
+these runs as invalid (see above).

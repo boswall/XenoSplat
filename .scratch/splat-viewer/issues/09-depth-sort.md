@@ -11,4 +11,4 @@
 - [ ] While the camera is still, no sort runs (visible in `perf:`)
 - [ ] No buffer is rewritten while a queued draw may read it
 
-Console runs go over FTP with the user launching the title until `../lab/.scratch/deploy-launch-log/issues/01-deploy-launch-collect-log.md` makes them hands-off; it is not a blocker.
+Console runs: `docs/console-runs.md` (FTP to Aurora, the user launches the title).

@@ -11,7 +11,7 @@
 - [x] Each check was built broken once (e.g. wrong blend factor) and seen to fail
 - [x] The title ends only on Back
 
-Console runs go over FTP with the user launching the title until `../lab/.scratch/deploy-launch-log/issues/01-deploy-launch-collect-log.md` makes them hands-off; it is not a blocker.
+Console runs: `docs/console-runs.md` (FTP to Aurora, the user launches the title).
 
 ## Comments
 

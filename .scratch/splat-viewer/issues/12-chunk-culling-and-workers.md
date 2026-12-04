@@ -10,4 +10,4 @@
 - [ ] A multi-Chunk Test scene with Chunks behind the camera shows a lower visible count in `perf:` than its total
 - [ ] Sort and copy times with four workers are recorded in this ticket against one worker
 
-Console runs go over FTP with the user launching the title until `../lab/.scratch/deploy-launch-log/issues/01-deploy-launch-collect-log.md` makes them hands-off; it is not a blocker.
+Console runs: `docs/console-runs.md` (FTP to Aurora, the user launches the title).

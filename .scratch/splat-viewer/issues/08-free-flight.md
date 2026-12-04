@@ -10,4 +10,4 @@
 - [ ] Start returns exactly to the Start camera: a check run's pixels match after flying away and pressing Start
 - [ ] Pitch can't pass the clamp; the camera never rolls
 
-Console runs go over FTP with the user launching the title until `../lab/.scratch/deploy-launch-log/issues/01-deploy-launch-collect-log.md` makes them hands-off; it is not a blocker.
+Console runs: `docs/console-runs.md` (FTP to Aurora, the user launches the title).

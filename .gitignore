@@ -9,3 +9,4 @@ assets/**/*.xsplat
 !assets/test/**
 *.egg-info/
 build-*/
+net_log/
