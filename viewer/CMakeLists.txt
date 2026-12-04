@@ -12,6 +12,6 @@ target_compile_options(splat PRIVATE -Wall -Wextra -Werror)
 if(VIEWER_BREAK)
 	target_compile_definitions(splat PRIVATE VIEWER_BREAK)
 endif()
-# Writes splat_shaders.h, with gaussian_vert and gaussian_frag.
-xsdk_add_shaders(splat gaussian.vert gaussian.frag)
+# Writes splat_shaders.h, with splat_vert and splat_frag.
+xsdk_add_shaders(splat splat.vert splat.frag)
 xsdk_add_xex(splat)

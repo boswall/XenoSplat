@@ -1,6 +1,6 @@
 #version 450
-// A corner of a Gaussian's quad: where it is on screen (-1 to 1), how far it lies from the Gaussian's centre in
-// standard deviations, and the Gaussian's colour and opacity.
+// A corner of a Splat's quad: where it is on screen (-1 to 1), how far it lies from the Splat's centre in
+// standard deviations, and the Splat's colour and opacity.
 layout(location = 0) in vec2 a_position;
 layout(location = 1) in vec2 a_offset;
 layout(location = 2) in vec4 a_color;

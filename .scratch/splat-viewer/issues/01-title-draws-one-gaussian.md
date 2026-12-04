@@ -15,5 +15,7 @@ Console runs go over FTP with the user launching the title until `../lab/.scratc
 
 ## Comments
 
-- The title is `viewer/` (target `splat`, so `splat.xex` and `splat.log`). It builds clean; `-DVIEWER_BREAK=ON` builds
-  a broken variant that applies alpha twice. Waiting on a console run of both before this is resolved.
+- The title is `viewer/` (target `splat`, so `splat.xex` and `splat.log`). It builds clean. `-DVIEWER_BREAK=ON`
+  builds a broken variant that applies alpha twice and clears to the wrong background, so all five pixel checks
+  should fail. Waiting on a console run of both before this is resolved.
+- A run that ends before frame 1 is checked logs a failed check, and any failure makes the exit status 1.

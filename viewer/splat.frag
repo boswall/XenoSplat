@@ -1,5 +1,5 @@
 #version 450
-// A Gaussian's colour at a pixel, premultiplied by its alpha: opacity times exp(-d^2 / 2), d the distance from its
+// A Splat's colour at a pixel, premultiplied by its alpha: opacity times exp(-d^2 / 2), d the distance from its
 // centre in standard deviations. Pixels it covers less than 1/255 are left alone.
 layout(location = 0) in vec2 v_offset;
 layout(location = 1) in vec4 v_color;
