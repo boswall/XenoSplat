@@ -4,12 +4,12 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** open
+**Status:** resolved
 
-- [ ] The title builds with `-Wall -Wextra -Werror` and its log ends `checks: <n> passed, 0 failed` and `exit: status 0` on the console
-- [ ] Checks cover the centre colour, a pixel at 1σ, a pixel outside 3σ (background) and the background colour
-- [ ] Each check was built broken once (e.g. wrong blend factor) and seen to fail
-- [ ] The title ends only on Back
+- [x] The title builds with `-Wall -Wextra -Werror` and its log ends `checks: <n> passed, 0 failed` and `exit: status 0` on the console
+- [x] Checks cover the centre colour, a pixel at 1σ, a pixel outside 3σ (background) and the background colour
+- [x] Each check was built broken once (e.g. wrong blend factor) and seen to fail
+- [x] The title ends only on Back
 
 Console runs go over FTP with the user launching the title until `../lab/.scratch/deploy-launch-log/issues/01-deploy-launch-collect-log.md` makes them hands-off; it is not a blocker.
 
@@ -17,5 +17,10 @@ Console runs go over FTP with the user launching the title until `../lab/.scratc
 
 - The title is `viewer/` (target `splat`, so `splat.xex` and `splat.log`). It builds clean. `-DVIEWER_BREAK=ON`
   builds a broken variant that applies alpha twice and clears to the wrong background, so all five pixel checks
-  should fail. Waiting on a console run of both before this is resolved.
+  should fail.
 - A run that ends before frame 1 is checked logs a failed check, and any failure makes the exit status 1.
+- 2026-12-04, console runs:
+  - The first run failed the three drawn pixels: the vertex inputs sat at the wrong locations (xsc fixes 1 as COLOR,
+    2 as TEXCOORD), so the offset and colour swapped. Fixed in `faeea65`. That run's broken build failed all five
+    checks with exit status 1, so every check has been seen to fail.
+  - After the fix: `checks: 5 passed, 0 failed`, `exit: status 0`.
