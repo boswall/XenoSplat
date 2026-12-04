@@ -34,7 +34,7 @@ enum {
 	// A quad of two triangles reaching 3 standard deviations from the Splat's centre each way.
 	CORNERS = 6,
 	// x and y on screen, x and y from the centre in standard deviations, then red, green, blue and opacity:
-	// splat.vert's a_position, a_offset and a_color.
+	// splat.vert's a_position, a_offset (TEXCOORD) and a_color (COLOR).
 	VERTEX_FLOATS = 8,
 	STRIDE_BYTES = VERTEX_FLOATS * 4,
 	SIGMAS_OFFSET_BYTES = 8,
@@ -49,7 +49,8 @@ enum {
 static const float extent_sigmas = 3.0f;
 static const float colour[4] = { 1.0f, 0.5f, 0.25f, 0.8f };
 
-// The vertex shader's inputs, by location (xenos-toolchain/docs/xsc.md, "Interface conventions").
+// The vertex shader's inputs. Each element goes to the input whose location has its usage: 0 POSITION, 1 COLOR,
+// 2 TEXCOORD (xenos-toolchain/docs/xsc.md, "Interface conventions").
 static const XsdkVertexElement layout[] = {
 	{ .usage = XSDK_USAGE_POSITION, .format = XSDK_VERTEX_FLOAT2, .offset_bytes = 0 },
 	{ .usage = XSDK_USAGE_TEXCOORD, .format = XSDK_VERTEX_FLOAT2, .offset_bytes = SIGMAS_OFFSET_BYTES },

@@ -81,6 +81,9 @@ Each of these works on a PC and breaks on the console. `../xsdk/docs/PITFALLS.md
   buffers, so double-buffer them.
 - **A resolve resets the render target, depth test, shaders and texture slot 0.** Set them again after it, each frame.
   Set a shader's literals again after each `xsdk_gpu_set_shaders`.
+- **A vertex input's location fixes its usage:** 0 POSITION, 1 COLOR, 2 TEXCOORD, 3 and up TEXCOORD1 and up
+  (`xsc.md`, "Interface conventions"). A layout element reaches the input whose location has its usage, so a
+  TEXCOORD declared at location 1 silently reads the COLOR element instead.
 - **Float constants go in whole groups of 4.** Use `xsdk_gpu_set_vertex_constants`/`_pixel_constants`. Pixel
   constants 252–255 belong to xsdk. Each stage has 256.
 - **Each `xsdk_gpu_alloc` takes whole 64 KiB pages.** Allocate a few big blocks and sub-allocate: vertex streams and
