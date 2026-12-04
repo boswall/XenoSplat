@@ -5,8 +5,8 @@ xsdk and its toolchain are set up on this machine.
 
 ## Layout
 
-- `viewer/`: the xsdk title. The CPU transforms and depth-sorts splats; the GPU draws instanced quads with a Gaussian
-  pixel shader and alpha blending.
+- `viewer/`: the xsdk title. The CPU culls chunks and depth-sorts splats; the GPU projects each splat and draws
+  instanced quads with a Gaussian pixel shader and alpha blending.
 - `converter/`: runs on Fedora. Turns `.ply`/`.splat` into a console format: quantised, chunked, with LOD, **written
   big-endian**.
 - `assets/`: small test scenes only (`assets/test/`). Keep large datasets out of git.
@@ -26,7 +26,8 @@ xsdk and its toolchain are set up on this machine.
 3. 10k instanced quads (`xsdk_gpu_draw_instanced`), with CPU and GPU time profiled.
 4. CPU depth sort.
 5. Load a converted scene and draw real Gaussians.
-6. Optimise: VMX128, six hardware threads, command buffer reuse (recordings), streaming and LOD.
+6. Optimise: AltiVec (`vec_*`), six hardware threads, command buffer reuse (recordings), streaming and LOD. GCC
+   doesn't reach VMX128's own instructions or registers v64–v127; using them would need a toolchain change in xsdk.
 
 ## Using xsdk
 
@@ -102,3 +103,13 @@ Each of these works on a PC and breaks on the console. `../xsdk/docs/PITFALLS.md
 - Check every call that can fail, and log it with its status as `0x%08X`.
 - Facts about the kernel, the GPU or the `.xex` come from xsdk's docs, Xenia or libxenon. Never use Microsoft's SDK or
   leaked material.
+
+## Agent skills
+
+### Issue tracker
+
+Local markdown tickets under `.scratch/<feature>/`; cross-repo work is ticketed in the other repo's `.scratch/`. See `docs/agents/issue-tracker.md`.
+
+### Domain docs
+
+Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.

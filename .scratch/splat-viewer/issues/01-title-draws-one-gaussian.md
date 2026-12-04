@@ -1,0 +1,14 @@
+# 01: Title draws one Gaussian and checks its pixels
+
+**What to build:** The viewer title exists and proves it can draw the thing every later ticket draws: one Gaussian quad. Starting from xsdk's `triangle` sample, it clears a 1280×720, one-sample 8888 target to a background colour, draws one hard-coded screen-space Gaussian quad with the Gaussian pixel shader (alpha below 1/255 discarded) blended ONE, ONE_MINUS_SRC_ALPHA, with depth test and write off, resolves the frame and reads back pixels. Its log checks them against hand-worked values, then the title waits for Back. Stages 1–2 of `AGENTS.md`.
+
+**Blocked by:** None (can start immediately)
+
+**Status:** open
+
+- [ ] The title builds with `-Wall -Wextra -Werror` and its log ends `checks: <n> passed, 0 failed` and `exit: status 0` on the console
+- [ ] Checks cover the centre colour, a pixel at 1σ, a pixel outside 3σ (background) and the background colour
+- [ ] Each check was built broken once (e.g. wrong blend factor) and seen to fail
+- [ ] The title ends only on Back
+
+Console runs go over FTP with the user launching the title until `../lab/.scratch/deploy-launch-log/issues/01-deploy-launch-collect-log.md` makes them hands-off; it is not a blocker.
