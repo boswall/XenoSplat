@@ -1,0 +1,41 @@
+// Scene files (.xsplat), version 1, as converter/FORMAT.md lays them out: checked, then expanded into Draw records.
+#ifndef SPLAT_SCENE_H
+#define SPLAT_SCENE_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+enum {
+	// A Draw record, as the vertex shader reads it at the instance's rate: position FLOAT3 at 0, scale HALF4 at 12,
+	// rotation SHORT4N (w, x, y, z) at 20, colour and opacity UBYTE4N at 28.
+	DRAW_RECORD_BYTES = 32,
+	DRAW_RECORD_WORDS = DRAW_RECORD_BYTES / 4,
+	DRAW_POSITION_OFFSET = 0,
+	DRAW_SCALE_OFFSET = 12,
+	DRAW_ROTATION_OFFSET = 20,
+	DRAW_COLOUR_OFFSET = 28,
+	// What the title takes: 2^22 Splats, 64 MiB of Scene file and 128 MiB of Draw records.
+	SCENE_MAX_SPLATS = 1u << 22,
+	SCENE_REASON_BYTES = 160,
+};
+
+typedef struct {
+	uint32_t splat_count;
+	float start_position[3];
+	float start_target[3];
+	// R, G and B in display space.
+	uint8_t background[3];
+	// The file's bytes, which the Scene reads its Splats from and doesn't own.
+	const uint8_t *data;
+	uint32_t chunk_count;
+	uint32_t chunk_size;
+} Scene;
+
+// Checks a Scene file's magic, version and sizes. False with the reason why for a file that doesn't match.
+bool scene_parse(const uint8_t *data, uint32_t bytes, Scene *scene, char reason[SCENE_REASON_BYTES]);
+
+// Splat index's Draw record, as the words GPU memory takes, each a big-endian 32-bit store.
+void scene_draw_record(const Scene *scene, uint32_t index, uint32_t words[DRAW_RECORD_WORDS]);
+
+#endif

@@ -6,7 +6,7 @@ project(splat C)
 
 option(VIEWER_BREAK "Break the viewer on purpose, so its checks fail" OFF)
 
-add_executable(splat main.c)
+add_executable(splat main.c camera.c files.c pixels.c scene.c)
 set_target_properties(splat PROPERTIES C_STANDARD 17 C_EXTENSIONS ON)
 target_compile_options(splat PRIVATE -Wall -Wextra -Werror)
 if(VIEWER_BREAK)

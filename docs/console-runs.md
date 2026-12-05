@@ -10,8 +10,8 @@ because the PC can't launch a title.
    the console's address on Aurora's screen and the login in Aurora's settings. Keep all three in the environment
    (`X360_HOST`, `X360_USER`, `X360_PASS`), never in a repo.
 
-2. **The drive's name on the FTP server.** List the root and use the hard disk's name below. This doc assumes `Hdd1`
-   until that listing confirms it:
+2. **The drive's name on the FTP server.** The hard disk is `Hdd1` (listed 2026-12-05, beside `Usb0`, `System`,
+   `HddX`, `SysExt` and `Game`). To see the drives again:
 
    ```sh
    curl ftp://$X360_HOST/ --user $X360_USER:$X360_PASS

@@ -11,3 +11,9 @@
 - [ ] Both Test scenes are byte-identical across `testscenes` runs
 
 Console runs: `docs/console-runs.md` (FTP to Aurora, the user launches the title).
+
+## Comments
+
+- 2026-12-05, from ticket 04: a build without the 0.3 px² dilation couldn't fail the one-Splat check run. Give the
+  stretched scene a Splat thinner than a pixel across, so that removing the dilation fails a pixel, and build that
+  broken once.
