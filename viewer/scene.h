@@ -15,8 +15,13 @@ enum {
 	DRAW_SCALE_OFFSET = 12,
 	DRAW_ROTATION_OFFSET = 20,
 	DRAW_COLOUR_OFFSET = 28,
-	// What the title takes: 2^22 Splats, 64 MiB of Scene file and 128 MiB of Draw records.
+	SCENE_HEADER_BYTES = 80,
+	SCENE_CHUNK_BYTES = 48,
+	SCENE_SPLAT_BYTES = 16,
+	// What the title takes: 2^22 Splats, 128 MiB of Draw records, and a Scene file of up to 80 MiB, room for that many
+	// Splats (64 MiB) in Chunks as small as 192.
 	SCENE_MAX_SPLATS = 1u << 22,
+	SCENE_MAX_BYTES = 80u << 20,
 	SCENE_REASON_BYTES = 160,
 };
 

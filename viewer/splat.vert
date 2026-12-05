@@ -1,8 +1,8 @@
 #version 450
 // One corner of a Splat's quad, by the drawing rules both this and the converter's Reference renderer follow
-// (converter/FORMAT.md, "Drawing rules"). The Splat's 3D covariance R S S^T R^T goes to view space and is projected with
-// the Jacobian at its centre; 0.3 px² is added to the 2D covariance's diagonal, and the quad lies along its eigenvectors,
-// reaching 3 standard deviations along each.
+// (converter/FORMAT.md, "Drawing rules"). The Splat's 3D covariance R S S^T R^T goes to view space and is
+// projected with the Jacobian at its centre; 0.3 px² is added to the 2D covariance's diagonal, and the quad lies
+// along its eigenvectors, reaching 3 standard deviations along each.
 //
 // Inputs: the corner at the vertex's rate; the Draw record at the instance's. xsc gives each location a usage,
 // 0 POSITION, 1 COLOR, 2 TEXCOORD, 3 TEXCOORD1 and up (xenos-toolchain/docs/xsc.md, "Interface conventions").

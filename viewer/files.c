@@ -10,12 +10,14 @@ enum {
 	PATH_BYTES = FILES_NAME_BYTES + 8,
 };
 
+// The folder the title was launched from.
+static const char game_root[] = "game:\\";
+
 // "game:\" and the name, '/' turned to '\' as the kernel takes it.
 static void game_path(const char *name, char path[PATH_BYTES])
 {
-	static const char root[] = "game:\\";
-	memcpy(path, root, sizeof root);
-	size_t at = sizeof root - 1;
+	memcpy(path, game_root, sizeof game_root);
+	size_t at = sizeof game_root - 1;
 	for (; *name && at < PATH_BYTES - 1; name++)
 		path[at++] = *name == '/' ? '\\' : *name;
 	path[at] = '\0';
@@ -63,8 +65,9 @@ NTSTATUS files_read(const char *name, uint32_t max_bytes, uint8_t **data, uint32
 		return status;
 	}
 	if (information.end_of_file > max_bytes) {
-		xsdk_log_write("splat: %s holds %llu bytes, more than the %u the title takes", path,
-			(unsigned long long)information.end_of_file, (unsigned)max_bytes);
+		xsdk_log_write("splat: %s holds %llu bytes, more than the %u the title takes: 0x%08X", path,
+			(unsigned long long)information.end_of_file, (unsigned)max_bytes,
+			(unsigned)STATUS_INSUFFICIENT_RESOURCES);
 		close_handle(file, path);
 		return STATUS_INSUFFICIENT_RESOURCES;
 	}
@@ -72,7 +75,8 @@ NTSTATUS files_read(const char *name, uint32_t max_bytes, uint8_t **data, uint32
 	// One byte more, so that an empty file still has a buffer.
 	uint8_t *const buffer = malloc(size + 1);
 	if (!buffer) {
-		xsdk_log_write("splat: malloc of %u bytes for %s failed", (unsigned)size + 1, path);
+		xsdk_log_write("splat: malloc of %u bytes for %s failed: 0x%08X", (unsigned)size + 1, path,
+			(unsigned)STATUS_NO_MEMORY);
 		close_handle(file, path);
 		return STATUS_NO_MEMORY;
 	}
@@ -80,8 +84,9 @@ NTSTATUS files_read(const char *name, uint32_t max_bytes, uint8_t **data, uint32
 	io = (IO_STATUS_BLOCK){ 0, 0 };
 	status = size ? NtReadFile(file, 0, NULL, NULL, &io, buffer, size, &offset) : STATUS_SUCCESS;
 	if (NT_SUCCESS(status) && io.information != size) {
-		xsdk_log_write("splat: NtReadFile(%s) read %u of %u bytes", path, (unsigned)io.information, (unsigned)size);
 		status = STATUS_END_OF_FILE;
+		xsdk_log_write("splat: NtReadFile(%s) read %u of %u bytes: 0x%08X", path, (unsigned)io.information,
+			(unsigned)size, (unsigned)status);
 	} else if (!NT_SUCCESS(status)) {
 		xsdk_log_write("splat: NtReadFile(%s) failed: 0x%08X", path, (unsigned)status);
 	}
@@ -104,11 +109,10 @@ static bool ends_with(const char *name, uint32_t length, const char *suffix)
 NTSTATUS files_find_only(const char *suffix, char name[FILES_NAME_BYTES])
 {
 	name[0] = '\0';
-	static const char root[] = "game:\\";
 	HANDLE directory;
-	NTSTATUS status = open_path(root, FILE_DIRECTORY_FILE, &directory);
+	NTSTATUS status = open_path(game_root, FILE_DIRECTORY_FILE, &directory);
 	if (!NT_SUCCESS(status)) {
-		xsdk_log_write("splat: NtCreateFile(%s) failed: 0x%08X", root, (unsigned)status);
+		xsdk_log_write("splat: NtCreateFile(%s) failed: 0x%08X", game_root, (unsigned)status);
 		return status;
 	}
 	static const char star[] = "*";
@@ -124,7 +128,7 @@ NTSTATUS files_find_only(const char *suffix, char name[FILES_NAME_BYTES])
 			break;
 		}
 		if (!NT_SUCCESS(status)) {
-			xsdk_log_write("splat: NtQueryDirectoryFile(%s) failed: 0x%08X", root, (unsigned)status);
+			xsdk_log_write("splat: NtQueryDirectoryFile(%s) failed: 0x%08X", game_root, (unsigned)status);
 			break;
 		}
 		for (uint32_t at = 0;;) {
@@ -142,7 +146,7 @@ NTSTATUS files_find_only(const char *suffix, char name[FILES_NAME_BYTES])
 			at += entry->next_entry_offset;
 		}
 	}
-	close_handle(directory, root);
+	close_handle(directory, game_root);
 	if (!NT_SUCCESS(status))
 		return status;
 	if (found == 1)

@@ -4,96 +4,92 @@
 #include <stdio.h>
 #include <string.h>
 
-// The file is big-endian, as the console is, so its numbers read as they lie.
-_Static_assert(__BYTE_ORDER__ == __ORDER_BIG_ENDIAN__, "Scene files are big-endian, as the console is");
+#include "bytes.h"
 
+// Where FORMAT.md puts each field: in the header, in each Chunk, and in each Splat.
 enum {
-	HEADER_BYTES = 80,
-	CHUNK_BYTES = 48,
-	SPLAT_BYTES = 16,
 	VERSION = 1,
+	HEADER_VERSION = 4,
+	HEADER_SPLAT_COUNT = 8,
+	HEADER_CHUNK_COUNT = 12,
+	HEADER_CHUNK_SIZE = 16,
+	HEADER_START_POSITION = 24,
+	HEADER_START_TARGET = 36,
+	HEADER_BACKGROUND = 48,
+	CHUNK_BOX_MIN = 0,
+	CHUNK_BOX_MAX = 12,
+	CHUNK_FIRST_SPLAT = 24,
+	CHUNK_SPLAT_COUNT = 28,
+	CHUNK_LOG_SCALE_MIN = 32,
+	CHUNK_LOG_SCALE_MAX = 36,
+	SPLAT_POSITION = 0,
+	SPLAT_SCALE = 6,
+	SPLAT_ROTATION = 9,
+	SPLAT_COLOUR = 12,
 };
-
-static uint32_t u32_at(const uint8_t *data, size_t offset)
-{
-	uint32_t value;
-	memcpy(&value, data + offset, sizeof value);
-	return value;
-}
-
-static float f32_at(const uint8_t *data, size_t offset)
-{
-	float value;
-	memcpy(&value, data + offset, sizeof value);
-	return value;
-}
-
-static uint32_t u16_at(const uint8_t *data, size_t offset)
-{
-	return (uint32_t)data[offset] << 8 | data[offset + 1];
-}
 
 static size_t splats_offset(uint32_t chunk_count)
 {
-	return HEADER_BYTES + (size_t)chunk_count * CHUNK_BYTES;
+	return SCENE_HEADER_BYTES + (size_t)chunk_count * SCENE_CHUNK_BYTES;
 }
 
 bool scene_parse(const uint8_t *data, uint32_t bytes, Scene *scene, char reason[SCENE_REASON_BYTES])
 {
 	memset(scene, 0, sizeof *scene);
-	if (bytes < HEADER_BYTES) {
+	if (bytes < SCENE_HEADER_BYTES) {
 		snprintf(reason, SCENE_REASON_BYTES, "%u bytes, shorter than the %u-byte header", (unsigned)bytes,
-			(unsigned)HEADER_BYTES);
+			(unsigned)SCENE_HEADER_BYTES);
 		return false;
 	}
 	if (memcmp(data, "XSPL", 4) != 0) {
 		snprintf(reason, SCENE_REASON_BYTES, "wrong magic %02X %02X %02X %02X", data[0], data[1], data[2], data[3]);
 		return false;
 	}
-	const uint32_t version = u32_at(data, 4);
+	const uint32_t version = u32_at(data, HEADER_VERSION);
 	if (version != VERSION) {
 		snprintf(reason, SCENE_REASON_BYTES, "version %u, expected %u", (unsigned)version, (unsigned)VERSION);
 		return false;
 	}
-	const uint32_t n = u32_at(data, 8);
-	const uint32_t chunk_count = u32_at(data, 12);
-	const uint32_t chunk_size = u32_at(data, 16);
-	if (n == 0 || chunk_size == 0 || chunk_count != (uint32_t)(((uint64_t)n + chunk_size - 1) / chunk_size)) {
-		snprintf(reason, SCENE_REASON_BYTES, "%u Splats in Chunks of %u can't make %u Chunks", (unsigned)n,
+	const uint32_t splat_count = u32_at(data, HEADER_SPLAT_COUNT);
+	const uint32_t chunk_count = u32_at(data, HEADER_CHUNK_COUNT);
+	const uint32_t chunk_size = u32_at(data, HEADER_CHUNK_SIZE);
+	const uint64_t chunks_needed = chunk_size ? ((uint64_t)splat_count + chunk_size - 1) / chunk_size : 0;
+	if (splat_count == 0 || chunk_size == 0 || chunk_count != chunks_needed) {
+		snprintf(reason, SCENE_REASON_BYTES, "%u Splats in Chunks of %u can't make %u Chunks", (unsigned)splat_count,
 			(unsigned)chunk_size, (unsigned)chunk_count);
 		return false;
 	}
-	if (n > SCENE_MAX_SPLATS) {
-		snprintf(reason, SCENE_REASON_BYTES, "%u Splats, more than the %u the title takes", (unsigned)n,
+	if (splat_count > SCENE_MAX_SPLATS) {
+		snprintf(reason, SCENE_REASON_BYTES, "%u Splats, more than the %u the title takes", (unsigned)splat_count,
 			(unsigned)SCENE_MAX_SPLATS);
 		return false;
 	}
-	const uint64_t expected = splats_offset(chunk_count) + (uint64_t)n * SPLAT_BYTES;
+	const uint64_t expected = splats_offset(chunk_count) + (uint64_t)splat_count * SCENE_SPLAT_BYTES;
 	if (bytes != expected) {
 		snprintf(reason, SCENE_REASON_BYTES, "%u bytes, the header says %llu", (unsigned)bytes,
 			(unsigned long long)expected);
 		return false;
 	}
 	for (uint32_t c = 0; c < chunk_count; c++) {
-		const size_t at = HEADER_BYTES + (size_t)c * CHUNK_BYTES;
-		const uint32_t first = u32_at(data, at + 24);
-		const uint32_t count = u32_at(data, at + 28);
+		const size_t at = SCENE_HEADER_BYTES + (size_t)c * SCENE_CHUNK_BYTES;
+		const uint32_t first = u32_at(data, at + CHUNK_FIRST_SPLAT);
+		const uint32_t count = u32_at(data, at + CHUNK_SPLAT_COUNT);
 		const uint32_t want_first = c * chunk_size;
-		const uint32_t want_count = n - want_first < chunk_size ? n - want_first : chunk_size;
+		const uint32_t want_count = splat_count - want_first < chunk_size ? splat_count - want_first : chunk_size;
 		if (first != want_first || count != want_count) {
 			snprintf(reason, SCENE_REASON_BYTES, "Chunk %u holds Splats %u to %u, not %u to %u", (unsigned)c,
 				(unsigned)first, (unsigned)(first + count), (unsigned)want_first, (unsigned)(want_first + want_count));
 			return false;
 		}
 	}
-	scene->splat_count = n;
+	scene->splat_count = splat_count;
 	scene->chunk_count = chunk_count;
 	scene->chunk_size = chunk_size;
 	scene->data = data;
 	for (int i = 0; i < 3; i++) {
-		scene->start_position[i] = f32_at(data, 24 + 4 * (size_t)i);
-		scene->start_target[i] = f32_at(data, 36 + 4 * (size_t)i);
-		scene->background[i] = data[48 + i];
+		scene->start_position[i] = f32_at(data, HEADER_START_POSITION + 4 * (size_t)i);
+		scene->start_target[i] = f32_at(data, HEADER_START_TARGET + 4 * (size_t)i);
+		scene->background[i] = data[HEADER_BACKGROUND + i];
 	}
 	return true;
 }
@@ -145,21 +141,21 @@ static void decode_rotation(const uint8_t *bytes, float q[4])
 void scene_draw_record(const Scene *scene, uint32_t index, uint32_t words[DRAW_RECORD_WORDS])
 {
 	const uint8_t *const data = scene->data;
-	const size_t chunk = HEADER_BYTES + (size_t)(index / scene->chunk_size) * CHUNK_BYTES;
-	const uint8_t *const splat = data + splats_offset(scene->chunk_count) + (size_t)index * SPLAT_BYTES;
+	const size_t chunk = SCENE_HEADER_BYTES + (size_t)(index / scene->chunk_size) * SCENE_CHUNK_BYTES;
+	const uint8_t *const splat = data + splats_offset(scene->chunk_count) + (size_t)index * SCENE_SPLAT_BYTES;
 	// FORMAT.md, "Splat": position over the Chunk's box, scale log-encoded over its range.
 	float position[3];
 	float scale[3];
-	const float log_min = f32_at(data, chunk + 32);
-	const float log_max = f32_at(data, chunk + 36);
+	const float log_min = f32_at(data, chunk + CHUNK_LOG_SCALE_MIN);
+	const float log_max = f32_at(data, chunk + CHUNK_LOG_SCALE_MAX);
 	for (int i = 0; i < 3; i++) {
-		const float lo = f32_at(data, chunk + 4 * (size_t)i);
-		const float hi = f32_at(data, chunk + 12 + 4 * (size_t)i);
-		position[i] = lo + (float)u16_at(splat, 2 * (size_t)i) / 65535.0f * (hi - lo);
-		scale[i] = expf(log_min + (float)splat[6 + i] / 255.0f * (log_max - log_min));
+		const float lo = f32_at(data, chunk + CHUNK_BOX_MIN + 4 * (size_t)i);
+		const float hi = f32_at(data, chunk + CHUNK_BOX_MAX + 4 * (size_t)i);
+		position[i] = lo + (float)u16_at(splat, SPLAT_POSITION + 2 * (size_t)i) / 65535.0f * (hi - lo);
+		scale[i] = expf(log_min + (float)splat[SPLAT_SCALE + i] / 255.0f * (log_max - log_min));
 	}
 	float q[4];
-	decode_rotation(splat + 9, q);
+	decode_rotation(splat + SPLAT_ROTATION, q);
 	// In each 32-bit word, a format's first component lies in the low bits, the next above it (xsdk
 	// tests/test_vertex.c, encode; docs/HARDWARE.md, "Vertex input, milestone 17").
 	words[0] = float_bits(position[0]);
@@ -169,5 +165,6 @@ void scene_draw_record(const Scene *scene, uint32_t index, uint32_t words[DRAW_R
 	words[4] = to_half(scale[2]);
 	words[5] = to_short_norm(q[0]) | to_short_norm(q[1]) << 16;
 	words[6] = to_short_norm(q[2]) | to_short_norm(q[3]) << 16;
-	words[7] = (uint32_t)splat[12] | (uint32_t)splat[13] << 8 | (uint32_t)splat[14] << 16 | (uint32_t)splat[15] << 24;
+	words[7] = (uint32_t)splat[SPLAT_COLOUR] | (uint32_t)splat[SPLAT_COLOUR + 1] << 8 |
+		(uint32_t)splat[SPLAT_COLOUR + 2] << 16 | (uint32_t)splat[SPLAT_COLOUR + 3] << 24;
 }

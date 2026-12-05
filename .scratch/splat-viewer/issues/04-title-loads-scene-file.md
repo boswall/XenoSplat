@@ -32,3 +32,8 @@ Console runs: `docs/console-runs.md` (FTP to Aurora, the user launches the title
     is what a σ of 39 px instead of 31.2 predicts (alpha 0.226); `checks: 11 passed, 2 failed`, `exit: status 1`.
   - The dilation item was met by the projection break instead: without the dilation no pixel of this scene moves
     past ±4/255 (ticket 03). Ticket 06's thin Splats are where a missing dilation can fail.
+- 2026-12-05, review fixes: each shader call names itself when it fails; a file too large or short logs its NTSTATUS;
+  `ExpectedPixels` holds a `Camera`; the file formats' sizes and offsets are named in `scene.h`/`pixels.h`, with the
+  big-endian reads shared in `bytes.h`. Re-run on the console with `scene.txt`: `checks: 14 passed, 0 failed`,
+  `exit: status 0`. Notes for later went on tickets 09 (no CPU copy of the Draw records yet) and 10 (scales below a
+  half's smallest normal become 0).

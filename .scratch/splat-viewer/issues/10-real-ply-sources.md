@@ -10,3 +10,10 @@
 - [ ] The PSNR floor is a pytest on a small Source checked into `assets/test/`
 - [ ] The quaternion encoding and bit widths chosen are written into the format spec, with the measurements behind them in this ticket
 - [ ] A `.ply` missing required properties fails with a message naming them
+
+## Comments
+
+- 2026-12-05, from ticket 04's review: the viewer stores scales as HALF4, and its `to_half` (`viewer/scene.c`) turns
+  anything below a half's smallest normal, about 6.1e-5 m, into 0 (no denormals, and nothing saturates above 65504).
+  Trained scales reach exp(-10) = 4.5e-5 m, so check a real Source's scale range against it; whether the GPU's half
+  fetch takes denormals isn't known (xsdk docs/HARDWARE.md, "Vertex input, milestone 17", tested normal halves).

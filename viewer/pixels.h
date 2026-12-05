@@ -6,18 +6,19 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "camera.h"
+
 enum {
+	PIXELS_HEADER_BYTES = 64,
+	PIXELS_PIXEL_BYTES = 8,
+	// The most pixels the title checks.
+	PIXELS_MAX_PIXELS = 65536,
+	PIXELS_MAX_BYTES = PIXELS_HEADER_BYTES + PIXELS_PIXEL_BYTES * PIXELS_MAX_PIXELS,
 	PIXELS_REASON_BYTES = 160,
 };
 
 typedef struct {
-	float eye[3];
-	float target[3];
-	float fov_y;
-	float near;
-	float far;
-	uint32_t width;
-	uint32_t height;
+	Camera camera;
 	uint32_t tolerance;
 	uint32_t pixel_count;
 	// The file's bytes, which the pixels are read from and which this doesn't own.

@@ -3,60 +3,59 @@
 #include <stdio.h>
 #include <string.h>
 
-_Static_assert(__BYTE_ORDER__ == __ORDER_BIG_ENDIAN__, "expected-pixels files are big-endian, as the console is");
+#include "bytes.h"
 
+// Where FORMAT.md puts each field: in the header, and in each pixel.
 enum {
-	HEADER_BYTES = 64,
-	PIXEL_BYTES = 8,
 	VERSION = 1,
+	HEADER_VERSION = 4,
+	HEADER_WIDTH = 8,
+	HEADER_HEIGHT = 12,
+	HEADER_EYE = 16,
+	HEADER_TARGET = 28,
+	HEADER_FOV_Y = 40,
+	HEADER_NEAR = 44,
+	HEADER_FAR = 48,
+	HEADER_TOLERANCE = 52,
+	HEADER_PIXEL_COUNT = 56,
+	PIXEL_X = 0,
+	PIXEL_Y = 2,
+	PIXEL_RGB = 4,
 };
-
-static uint32_t u32_at(const uint8_t *data, uint32_t offset)
-{
-	uint32_t value;
-	memcpy(&value, data + offset, sizeof value);
-	return value;
-}
-
-static float f32_at(const uint8_t *data, uint32_t offset)
-{
-	float value;
-	memcpy(&value, data + offset, sizeof value);
-	return value;
-}
 
 bool pixels_parse(const uint8_t *data, uint32_t bytes, ExpectedPixels *expected, char reason[PIXELS_REASON_BYTES])
 {
 	memset(expected, 0, sizeof *expected);
-	if (bytes < HEADER_BYTES) {
+	if (bytes < PIXELS_HEADER_BYTES) {
 		snprintf(reason, PIXELS_REASON_BYTES, "%u bytes, shorter than the %u-byte header", (unsigned)bytes,
-			(unsigned)HEADER_BYTES);
+			(unsigned)PIXELS_HEADER_BYTES);
 		return false;
 	}
 	if (memcmp(data, "XPIX", 4) != 0) {
 		snprintf(reason, PIXELS_REASON_BYTES, "wrong magic %02X %02X %02X %02X", data[0], data[1], data[2], data[3]);
 		return false;
 	}
-	const uint32_t version = u32_at(data, 4);
+	const uint32_t version = u32_at(data, HEADER_VERSION);
 	if (version != VERSION) {
 		snprintf(reason, PIXELS_REASON_BYTES, "version %u, expected %u", (unsigned)version, (unsigned)VERSION);
 		return false;
 	}
-	const uint32_t count = u32_at(data, 56);
-	if ((uint64_t)bytes != HEADER_BYTES + (uint64_t)count * PIXEL_BYTES) {
+	const uint32_t count = u32_at(data, HEADER_PIXEL_COUNT);
+	if ((uint64_t)bytes != PIXELS_HEADER_BYTES + (uint64_t)count * PIXELS_PIXEL_BYTES) {
 		snprintf(reason, PIXELS_REASON_BYTES, "%u bytes, the header says %u pixels", (unsigned)bytes, (unsigned)count);
 		return false;
 	}
-	expected->width = u32_at(data, 8);
-	expected->height = u32_at(data, 12);
+	Camera *const camera = &expected->camera;
+	camera->width = u32_at(data, HEADER_WIDTH);
+	camera->height = u32_at(data, HEADER_HEIGHT);
 	for (uint32_t i = 0; i < 3; i++) {
-		expected->eye[i] = f32_at(data, 16 + 4 * i);
-		expected->target[i] = f32_at(data, 28 + 4 * i);
+		camera->eye[i] = f32_at(data, HEADER_EYE + 4 * i);
+		camera->target[i] = f32_at(data, HEADER_TARGET + 4 * i);
 	}
-	expected->fov_y = f32_at(data, 40);
-	expected->near = f32_at(data, 44);
-	expected->far = f32_at(data, 48);
-	expected->tolerance = u32_at(data, 52);
+	camera->fov_y = f32_at(data, HEADER_FOV_Y);
+	camera->near = f32_at(data, HEADER_NEAR);
+	camera->far = f32_at(data, HEADER_FAR);
+	expected->tolerance = u32_at(data, HEADER_TOLERANCE);
 	expected->pixel_count = count;
 	expected->data = data;
 	return true;
@@ -64,10 +63,10 @@ bool pixels_parse(const uint8_t *data, uint32_t bytes, ExpectedPixels *expected,
 
 ExpectedPixel pixels_at(const ExpectedPixels *expected, uint32_t index)
 {
-	const uint8_t *const pixel = expected->data + HEADER_BYTES + index * PIXEL_BYTES;
+	const uint8_t *const pixel = expected->data + PIXELS_HEADER_BYTES + (size_t)index * PIXELS_PIXEL_BYTES;
 	return (ExpectedPixel){
-		.x = (uint32_t)pixel[0] << 8 | pixel[1],
-		.y = (uint32_t)pixel[2] << 8 | pixel[3],
-		.rgb = (uint32_t)pixel[4] << 16 | (uint32_t)pixel[5] << 8 | pixel[6],
+		.x = u16_at(pixel, PIXEL_X),
+		.y = u16_at(pixel, PIXEL_Y),
+		.rgb = (uint32_t)pixel[PIXEL_RGB] << 16 | (uint32_t)pixel[PIXEL_RGB + 1] << 8 | pixel[PIXEL_RGB + 2],
 	};
 }

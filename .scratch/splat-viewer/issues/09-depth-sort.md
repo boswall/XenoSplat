@@ -12,3 +12,9 @@
 - [ ] No buffer is rewritten while a queued draw may read it
 
 Console runs: `docs/console-runs.md` (FTP to Aurora, the user launches the title).
+
+## Comments
+
+- 2026-12-05, from ticket 04's review: `viewer/main.c`'s `upload()` decodes each Splat straight into the one GPU block
+  and keeps no Draw records in CPU memory. The sort needs them on the CPU (or decoded again) to copy them in order into
+  two instance buffers, so `upload()` changes here.
