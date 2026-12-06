@@ -219,3 +219,29 @@ def test_many_test_scene_needs_more_than_one_piece_and_checks_splats_from_the_se
         np.testing.assert_allclose(p.rgb, alpha * 255 * scene.colours[i], atol=2, err_msg=str((p.x, p.y, i)))
     assert len(checked) >= 20
     assert any(i >= INSTANCES_PER_PIECE for _, i in checked)
+
+
+def test_overlap_test_scene_blends_each_stack_back_to_front_whatever_its_file_order(tmp_path):
+    main(["testscenes", "-o", str(tmp_path)])
+    scene = read_scene_file(tmp_path / "overlap.xsplat")
+    expected = {(p.x, p.y): p.rgb for p in read_expected_pixels(tmp_path / "overlap.pixels").pixels}
+
+    # Six stacks of three round Splats, each stack on one line of sight from the Start camera at (0, 0, 2), through
+    # (x, y, 0) on the plane z = 0: front red 1.4 m deep, middle green 2.0 m, back blue 2.6 m, all opacity 0.6. At a
+    # stack's centre pixel each Splat's alpha is its opacity, so back to front over black: blue gives B = 0.6; green
+    # G = 0.6 and B = 0.24; red R = 0.6, G = 0.24, B = 0.096: (153, 61.2, 24.5). Front to back would end blue on top,
+    # (36.7, 61.2, 153).
+    assert len(scene) == 18
+    stacks = [(x, y) for y in (0.45, -0.45) for x in (-1.2, 0.0, 1.2)]
+    depth = 2.0 - scene.positions[:, 2]
+    orders = set()
+    for k, (x, y) in enumerate(stacks):
+        pixel = (round(640 + PIXELS_PER_METRE_AT_2M * x), round(360 - PIXELS_PER_METRE_AT_2M * y))
+        assert pixel in expected, k
+        np.testing.assert_allclose(expected[pixel], (153, 61, 24), atol=1, err_msg=str(k))
+        # The stack's Splats in the file's order, by depth rank: 0 the front.
+        stack = np.arange(3 * k, 3 * k + 3)
+        np.testing.assert_allclose(sorted(depth[stack]), [1.4, 2.0, 2.6], atol=1e-3)
+        orders.add(tuple(np.argsort(np.argsort(depth[stack]))))
+    # Every file order of three appears, so a draw in any order but back to front gets some stack wrong.
+    assert len(orders) == 6

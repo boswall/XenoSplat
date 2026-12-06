@@ -4,7 +4,7 @@
 
 **Blocked by:** 07, 08
 
-**Status:** open
+**Status:** claimed
 
 - [ ] The overlapping-Splats Test scene passes on the console, and fails with the sort reversed
 - [ ] Flying around the overlapping scene and returning with Start still passes (the order follows the camera)

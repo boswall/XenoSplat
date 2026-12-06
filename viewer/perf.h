@@ -1,5 +1,5 @@
-// Timing for free flight: a perf: line every PERF_PERIOD_S seconds with the Splat count, the frame time and the GPU
-// time.
+// Timing for free flight: a perf: line every PERF_PERIOD_S seconds with the Splat count, the frame time, the GPU time,
+// and the sorts taken in, with their sort and copy times.
 //
 // The frame time runs from one xsdk_present_begin to the next, so at 60 fps it sits at 16.7 ms, and the vblanks missed
 // say whether it held. The GPU time runs from the GPU's clock once it has gone idle before a frame's draws to its clock
@@ -38,6 +38,9 @@ typedef struct {
 	// Frame times in microseconds; GPU times in the GPU's clock ticks, from the frames whose clocks came back.
 	PerfTally frame_us;
 	PerfTally gpu_ticks;
+	// The sorts the drawing thread took in this period: their sort and copy times on the worker, in microseconds.
+	PerfTally sort_us;
+	PerfTally copy_us;
 	uint32_t missed_at_start;
 } Perf;
 
@@ -51,6 +54,8 @@ NTSTATUS perf_open(Perf *perf, uint32_t splat_count);
 void perf_frame_start(Perf *perf, uint32_t frame);
 // After the frame's resolve, before xsdk_present_end: queues the GPU's clock again, then a fence.
 void perf_frame_end(Perf *perf, uint32_t frame);
+// A sort the drawing thread took in this frame, with its times on the worker.
+void perf_sorted(Perf *perf, uint64_t sort_us, uint64_t copy_us);
 // Frees the clocks once the GPU is done with them.
 void perf_close(Perf *perf);
 

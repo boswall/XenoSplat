@@ -45,6 +45,8 @@ static void start_period(Perf *perf, uint64_t now)
 	perf->period_start_us = now;
 	perf->frame_us = (PerfTally){ 0 };
 	perf->gpu_ticks = (PerfTally){ 0 };
+	perf->sort_us = (PerfTally){ 0 };
+	perf->copy_us = (PerfTally){ 0 };
 	perf->missed_at_start = missed_vblanks();
 }
 
@@ -101,11 +103,20 @@ static void log_period(const Perf *perf, uint64_t now)
 	const double seconds = (double)(now - perf->period_start_us) / 1e6;
 	// The GPU's frames are those whose clocks came back this period, a few frames behind, fewer if a fence wait failed.
 	xsdk_log_write("perf: %u Splats, %u frames in %.2f s, frame %.2f ms mean %.2f ms max, GPU %.2f ms mean %.2f ms max "
-				   "over %u frames, %u vblanks missed",
+				   "over %u frames, %u vblanks missed, %u sorts, sort %.2f ms mean %.2f ms max, copy %.2f ms mean %.2f ms "
+				   "max",
 		(unsigned)perf->splat_count, (unsigned)perf->frame_us.count, seconds, mean(&perf->frame_us) / 1000.0,
 		(double)perf->frame_us.max / 1000.0, mean(&perf->gpu_ticks) / gpu_ticks_per_ms,
 		(double)perf->gpu_ticks.max / gpu_ticks_per_ms, (unsigned)perf->gpu_ticks.count,
-		(unsigned)(missed_vblanks() - perf->missed_at_start));
+		(unsigned)(missed_vblanks() - perf->missed_at_start), (unsigned)perf->sort_us.count,
+		mean(&perf->sort_us) / 1000.0, (double)perf->sort_us.max / 1000.0, mean(&perf->copy_us) / 1000.0,
+		(double)perf->copy_us.max / 1000.0);
+}
+
+void perf_sorted(Perf *perf, uint64_t sort_us, uint64_t copy_us)
+{
+	tally(&perf->sort_us, sort_us);
+	tally(&perf->copy_us, copy_us);
 }
 
 void perf_frame_start(Perf *perf, uint32_t frame)

@@ -1,6 +1,7 @@
 """Test scenes: small synthetic Scenes, the same bytes every run, so the console's checks know what to expect."""
 
 from dataclasses import replace
+from itertools import permutations
 from pathlib import Path
 
 import numpy as np
@@ -107,7 +108,34 @@ def many() -> Scene:
     )
 
 
-TEST_SCENES = {"one_splat": one_splat, "grid": grid, "stretched": stretched, "many": many}
+def overlap() -> Scene:
+    """Six stacks of three overlapping round Splats at different depths, seen from 2 m along +Z: checks the sort.
+
+    Each stack lies on one line of sight from the Start camera, through a point on the plane z = 0: a red Splat in front
+    (1.4 m deep), a green one in the middle (2.0 m) and a blue one behind (2.6 m), so that all three centres land on
+    one pixel. The stacks hold their Splats in the file in each of the six orders of three, so that a draw in any order
+    but back to front gets some stack's centre wrong, and the reverse gets every one wrong."""
+    eye = np.array([0.0, 0.0, 2.0])
+    reach = {0: 0.7, 1: 1.0, 2: 1.3}  # front, middle, back: the share of the way from the eye to the plane, and past it
+    colour = {0: [1.0, 0.0, 0.0], 1: [0.0, 1.0, 0.0], 2: [0.0, 0.0, 1.0]}
+    stacks = [(x, y) for y in (0.45, -0.45) for x in (-1.2, 0.0, 1.2)]
+    positions, colours = [], []
+    for (x, y), order in zip(stacks, permutations(range(3))):
+        for rank in order:
+            positions.append(eye + reach[rank] * (np.array([x, y, 0.0]) - eye))
+            colours.append(colour[rank])
+    n = len(positions)
+    return Scene(
+        positions=np.array(positions),
+        scales=np.full((n, 3), 0.1),
+        rotations=np.tile([1.0, 0.0, 0.0, 0.0], (n, 1)),
+        colours=np.array(colours),
+        opacities=np.full(n, 0.6),
+        **_from_2m(),
+    )
+
+
+TEST_SCENES = {"one_splat": one_splat, "grid": grid, "stretched": stretched, "many": many, "overlap": overlap}
 
 # Broken Scene files, each the one-Splat Scene file damaged in one way, so that the title's load failures can be run.
 BROKEN_SCENE_FILES = {

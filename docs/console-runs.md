@@ -113,16 +113,18 @@ its `.pixels`, or delete that from the console, and leave the title running for 
 every 5 seconds it logs a line such as
 
 ```
-perf: 12288 Splats, 300 frames in 5.00 s, frame 16.67 ms mean 16.70 ms max, GPU 9.10 ms mean 9.30 ms max over 300 frames, 0 vblanks missed
+perf: 12288 Splats, 300 frames in 5.00 s, frame 16.67 ms mean 16.70 ms max, GPU 9.10 ms mean 9.30 ms max over 300 frames, 0 vblanks missed, 0 sorts, sort 0.00 ms mean 0.00 ms max, copy 0.00 ms mean 0.00 ms max
 ```
 
 60 fps held means a mean frame of 16.7 ms and no vblanks missed. The GPU time is the frame's whole span on the GPU
-(`viewer/perf.h`).
+(`viewer/perf.h`). The sorts are those the drawing thread took in during the period, with their times on the worker:
+none while the camera is still, as the order only changes once it turns (`viewer/sort.h`).
 
 ## Broken builds
 
 Each check is seen to fail once, from a build broken on purpose in its own folder. `VIEWER_BREAK` names the break
-(`viewer/CMakeLists.txt` lists them: `focal`, `heading`, `quaternion`, `dilation`, `start`, `pitch`, `roll`; a list such as `"start;pitch"` breaks several at once):
+(`viewer/CMakeLists.txt` lists them and what each should fail: `focal`, `heading`, `quaternion`, `dilation`, `start`,
+`pitch`, `roll`, `sort`, `fence`; a list such as `"start;pitch"` breaks several at once):
 
 ```sh
 cmake -S viewer -B viewer/build-dilation -G Ninja -DCMAKE_TOOLCHAIN_FILE=$(realpath ../xsdk)/cmake/xsdk.cmake \

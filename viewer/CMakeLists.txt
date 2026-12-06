@@ -13,9 +13,11 @@ project(splat C)
 #   start       Start lands a degree to the side of the Start camera (the after-Start pixel checks fail)
 #   pitch       pitch clamped at 120 degrees, not 89 (the pitch check fails once the right stick holds it past 89)
 #   roll        up leans 5 degrees (the roll check fails, and so do a check run's pixels)
+#   sort        Splats sorted front to back (overlap's stacks fail)
+#   fence       one instance buffer, rewritten while it's drawn from (the buffer check fails once a turn sorts)
 set(VIEWER_BREAK "" CACHE STRING
-	"Break the viewer on purpose: a list of focal, heading, quaternion, dilation, start, pitch and roll; empty for none")
-set(breaks focal heading quaternion dilation start pitch roll)
+	"Break the viewer on purpose: a list of focal, heading, quaternion, dilation, start, pitch, roll, sort and fence; empty for none")
+set(breaks focal heading quaternion dilation start pitch roll sort fence)
 foreach(break_name IN LISTS VIEWER_BREAK)
 	if(NOT break_name IN_LIST breaks)
 		message(FATAL_ERROR "VIEWER_BREAK=${VIEWER_BREAK}: ${break_name} isn't one of ${breaks}")
@@ -31,7 +33,7 @@ add_custom_target(build_info
 		"${CMAKE_CURRENT_SOURCE_DIR}/build_info.cmake"
 	BYPRODUCTS "${build_info}"
 	VERBATIM)
-add_executable(${title} main.c camera.c files.c flight.c perf.c pixels.c scene.c "${build_info}")
+add_executable(${title} main.c camera.c files.c flight.c perf.c pixels.c scene.c sort.c "${build_info}")
 add_dependencies(${title} build_info)
 target_include_directories(${title} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 set_target_properties(${title} PROPERTIES C_STANDARD 17 C_EXTENSIONS ON)

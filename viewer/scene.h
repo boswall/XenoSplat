@@ -18,10 +18,11 @@ enum {
 	SCENE_HEADER_BYTES = 80,
 	SCENE_CHUNK_BYTES = 48,
 	SCENE_SPLAT_BYTES = 16,
-	// What the title takes: 2^22 Splats, 128 MiB of Draw records, and a Scene file of up to 80 MiB, room for that many
-	// Splats (64 MiB) in Chunks as small as 192.
-	SCENE_MAX_SPLATS = 1u << 22,
-	SCENE_MAX_BYTES = 80u << 20,
+	// What the title takes: 2^20 Splats, whose Draw records take 32 MiB three times over (in the Scene file's order on
+	// the CPU, and in two instance buffers), and a Scene file of up to 20 MiB, room for that many Splats (16 MiB) in
+	// Chunks as small as 192.
+	SCENE_MAX_SPLATS = 1u << 20,
+	SCENE_MAX_BYTES = 20u << 20,
 	SCENE_REASON_BYTES = 160,
 };
 
