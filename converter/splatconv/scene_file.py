@@ -9,6 +9,10 @@ from splatconv.scene import Scene
 MAGIC = b"XSPL"
 VERSION = 1
 DEFAULT_CHUNK_SIZE = 8192
+# The smallest scale stored, metres. Smaller trained scales are far under a pixel from any distance the viewer's near
+# plane allows; stored as they are, they stretch their Chunk's log range (R2D2 reaches e^-41) and fall under the
+# smallest normal half float (6.1e-5) that the viewer draws with. Measured in ticket 10.
+MIN_SCALE = 1e-4
 
 HEADER = np.dtype([
     ("magic", "S4"), ("version", ">u4"), ("splat_count", ">u4"), ("chunk_count", ">u4"),
@@ -89,7 +93,7 @@ def write_scene_file(scene: Scene, path: Path, chunk_size: int = DEFAULT_CHUNK_S
         raise SceneFileError("a Scene file needs at least one Splat")
     chunk_count = -(-n // chunk_size)
     positions = np.asarray(scene.positions, dtype=np.float64)
-    log_scales = np.log(np.asarray(scene.scales, dtype=np.float64))
+    log_scales = np.log(np.maximum(np.asarray(scene.scales, dtype=np.float64), MIN_SCALE))
 
     header = np.zeros(1, HEADER)
     header["magic"] = MAGIC

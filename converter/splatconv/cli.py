@@ -4,9 +4,11 @@ import argparse
 import sys
 
 from splatconv.camera import FAR, NEAR, Camera
+from splatconv.convert import DEFAULT_UP, UP_TURNS, convert
 from splatconv.pixels_file import write_expected_pixels
+from splatconv.ply import SourceError
 from splatconv.render import reference_pixels
-from splatconv.scene_file import SceneFileError, read_scene_file
+from splatconv.scene_file import DEFAULT_CHUNK_SIZE, SceneFileError, read_scene_file
 from splatconv.testscenes import write_test_scenes
 
 
@@ -17,6 +19,23 @@ def _floats(n: int):
             raise argparse.ArgumentTypeError(f"expected {n} comma-separated numbers, got {text!r}")
         return values
     return parse
+
+
+def _colour(text: str) -> list[float]:
+    values = _floats(3)(text)
+    if not all(0.0 <= v <= 1.0 for v in values):
+        raise argparse.ArgumentTypeError(f"each of R, G and B lies between 0 and 1, got {text!r}")
+    return values
+
+
+def _positive(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        value = 0
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"expected a whole number above 0, got {text!r}")
+    return value
 
 
 def _pixel(text: str) -> tuple[int, int]:
@@ -30,6 +49,18 @@ def _pixel(text: str) -> tuple[int, int]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="splatconv", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+
+    conv = commands.add_parser("convert", help="convert a Source (.ply) into a Scene file (.xsplat)")
+    conv.add_argument("source", help="the Source: a trainer's .ply")
+    conv.add_argument("-o", "--out", required=True, help="the Scene file to write (.xsplat)")
+    conv.add_argument("--up", choices=sorted(UP_TURNS), default=DEFAULT_UP,
+                      help=f"the Source's axis that points up (default {DEFAULT_UP}, as trainers write)")
+    conv.add_argument("--rotate", type=_floats(3), default=[0.0, 0.0, 0.0], metavar="X,Y,Z",
+                      help="then turn it this many degrees about X, then Y, then Z")
+    conv.add_argument("--background", type=_colour, default=[0.0, 0.0, 0.0], metavar="R,G,B",
+                      help="the colour behind the Scene, each 0 to 1 in display space (default black)")
+    conv.add_argument("--chunk-size", type=_positive, default=DEFAULT_CHUNK_SIZE,
+                      help=f"Splats in each Chunk (default {DEFAULT_CHUNK_SIZE})")
 
     testscenes = commands.add_parser("testscenes", help="write every Test scene as .ply, .xsplat and .pixels")
     testscenes.add_argument("-o", "--out", required=True, help="folder to write them into")
@@ -45,7 +76,14 @@ def main(argv: list[str] | None = None) -> int:
                         help="x,y of a pixel to check; repeat for more (default: chosen from the render)")
 
     args = parser.parse_args(argv)
-    if args.command == "testscenes":
+    if args.command == "convert":
+        try:
+            print(convert(args.source, args.out, up=args.up, rotate=args.rotate, background=args.background,
+                          chunk_size=args.chunk_size))
+        except (SourceError, OSError) as e:
+            print(f"splatconv: {e}", file=sys.stderr)
+            return 1
+    elif args.command == "testscenes":
         for path in write_test_scenes(args.out):
             print(path)
     elif args.command == "render":

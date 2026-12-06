@@ -59,3 +59,16 @@ def test_damaged_scene_file_is_refused_with_its_reason(tmp_path, damage, reason)
 
     with pytest.raises(SceneFileError, match=reason):
         read_scene_file(tmp_path / "bad.xsplat")
+
+
+def test_scales_under_a_tenth_of_a_millimetre_are_stored_as_a_tenth_of_a_millimetre(tmp_path):
+    # Trained scales reach e^-41 m; stored as they are, they stretch the Chunk's 8-bit log range over levels no pixel
+    # shows, and the viewer's half floats flush anything under 6.1e-5 m to 0.
+    scene = _random_scene(3)
+    scene.scales = np.array([[1e-18, 0.05, 2e-4], [1e-4, 1e-5, 0.3], [0.01, 0.01, 0.01]])
+    write_scene_file(scene, tmp_path / "s.xsplat")
+
+    back = read_scene_file(tmp_path / "s.xsplat")
+
+    # Within half a step of the Chunk's log range, ln(0.3) - ln(1e-4) over 255 levels: 1.6%.
+    np.testing.assert_allclose(back.scales, [[1e-4, 0.05, 2e-4], [1e-4, 1e-4, 0.3], [0.01, 0.01, 0.01]], rtol=0.016)

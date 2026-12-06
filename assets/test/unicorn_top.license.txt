@@ -1,0 +1,11 @@
+unicorn_top.ply is cut from:
+
+Title: Unicorn Toy Figure
+Author: Alfred Duemlein (https://superspl.at/user?id=alfred2010)
+Source: https://superspl.at/scene/9ddd78d2
+License: CC Attribution 4.0 (http://creativecommons.org/licenses/by/4.0/)
+
+Changed from the original: kept only the 6,000 Splats nearest the head (the median position of the 6,000 highest;
+the original's y axis points down, so those have the smallest y), in the original's order; dropped the higher spherical-harmonic
+bands (f_rest_*) and every property but x, y, z, f_dc_0-2, opacity, scale_0-2 and rot_0-3. The values kept are the
+original's, unchanged. It is the converter's PSNR-floor test Source (converter/tests/test_convert.py).

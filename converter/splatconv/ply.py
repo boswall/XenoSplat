@@ -28,7 +28,8 @@ class SourceError(Exception):
 
 
 def read_ply(path: Path) -> Scene:
-    """Reads a training .ply: undoes logit opacity, log scale and the SH base colour; drops higher SH bands."""
+    """Reads a training .ply: undoes logit opacity (or takes opacity_linear as it is), log scale and the SH base
+    colour; drops higher SH bands."""
     data = Path(path).read_bytes()
     end = data.find(b"end_header\n")
     if not data.startswith(b"ply\n") or end < 0:
@@ -64,7 +65,8 @@ def read_ply(path: Path) -> Scene:
     if count is None:
         raise SourceError(f"{path}: no vertex element")
     names = [n for n, _ in props]
-    missing = [n for n in _REQUIRED if n not in names]
+    # Some exporters write the opacity already undone, as opacity_linear; either one will do.
+    missing = [n for n in _REQUIRED if n not in names and not (n == "opacity" and "opacity_linear" in names)]
     if missing:
         raise SourceError(f"{path}: missing properties {', '.join(missing)}")
 
@@ -87,7 +89,8 @@ def read_ply(path: Path) -> Scene:
         scales=np.exp(cols("scale_0", "scale_1", "scale_2")),
         rotations=rotations,
         colours=np.clip(0.5 + SH_C0 * cols("f_dc_0", "f_dc_1", "f_dc_2"), 0.0, 1.0),
-        opacities=1.0 / (1.0 + np.exp(-v["opacity"].astype(np.float64))),
+        opacities=(1.0 / (1.0 + np.exp(-v["opacity"].astype(np.float64))) if "opacity" in names
+                   else np.clip(v["opacity_linear"].astype(np.float64), 0.0, 1.0)),
     )
 
 

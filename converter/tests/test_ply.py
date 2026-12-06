@@ -56,3 +56,15 @@ def test_ply_with_a_zero_rotation_is_refused(tmp_path):
 
     with pytest.raises(SourceError, match="Splat 0 has a zero rotation"):
         read_ply(tmp_path / "s.ply")
+
+
+def test_ply_with_linear_opacity_takes_it_as_it_is_clamped_to_one(tmp_path):
+    # Some exporters (superspl.at's among them) write opacity_linear, already 0 to 1, in place of the logit opacity;
+    # a few of their values run past 1.
+    names = [n if n != "opacity" else "opacity_linear" for n in TRAINING]
+    rows = [[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, o, 0, 0, 0, 1, 0, 0, 0] for o in (0.25, 1.56)]
+    _training_ply(tmp_path / "s.ply", names, rows)
+
+    scene = read_ply(tmp_path / "s.ply")
+
+    np.testing.assert_allclose(scene.opacities, [0.25, 1.0])

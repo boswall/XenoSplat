@@ -3,9 +3,11 @@
 A Scene file holds one **Scene** for the console viewer. Every multi-byte field is **big-endian**. Offsets are in
 bytes. The file is exactly `80 + 48 × chunk_count + 16 × splat_count` bytes; a reader rejects any other length.
 
-Version 1 is not frozen yet: the Splat's bit widths and rotation encoding may change before
-`.scratch/splat-viewer/issues/10-real-ply-sources.md` settles them against a PSNR floor. Freezing it is that ticket's
-job; until then, the viewer and the converter change together.
+Version 1 is frozen. Its bit widths and the 24-bit rotation were settled against real Sources in
+`.scratch/splat-viewer/issues/10-real-ply-sources.md`: Reference renders before and after quantisation, at three camera
+distances on five Sources, kept 56 dB or more with the whole format. A 32-bit rotation gained 1 to 3 dB for 4 more bytes
+a Splat, and 4 × s8 about 2 dB for 1 more byte (17, off the 16-byte grid); neither was worth it. Any change to a field
+is version 2.
 
 ## Layout
 
@@ -60,7 +62,10 @@ Chunks follow each other's Splats in order: Chunk *c* starts at `c × chunk_size
 | 9      | u8 × 3  | `rotation` | a 24-bit big-endian word, smallest-three (below)                            |
 | 12     | u8 × 4  | `colour`   | R, G, B base colour in display space, then opacity; each `q / 255`          |
 
-Scale is the standard deviation along the Splat's own axes, before rotation. Where a Chunk's range is empty
+Scale is the standard deviation along the Splat's own axes, before rotation. A writer stores any scale under 0.1 mm
+(`1e-4`) as 0.1 mm, so `log_scale_min` is at least `ln(1e-4)`: trained scales reach e^−41 m, which would spread the
+Chunk's 256 levels over sizes no pixel shows (R2D2's round trip went from 48 to 61 dB with the floor), and the viewer's
+half floats can't hold anything under 6.1e-5. Where a Chunk's range is empty
 (`box_min == box_max` on an axis, or `log_scale_min == log_scale_max`), `q` is 0 and the value is the minimum.
 
 ### Rotation
