@@ -281,11 +281,13 @@ static bool wants_sort(const Sorter *sorter, const float forward[3], bool exact)
 	// Broken on purpose: the first order, whatever the camera does after it.
 	(void)forward;
 	(void)exact;
+	(void)turn_threshold;
 	return false;
 #elif defined(VIEWER_BREAK_STILL)
 	// Broken on purpose: a sort every frame, the camera still or not.
 	(void)forward;
 	(void)exact;
+	(void)turn_threshold;
 	return true;
 #else
 	if (exact)
