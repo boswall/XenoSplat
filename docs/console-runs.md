@@ -99,6 +99,16 @@ grep -E '^(FAIL:|checks:|bench:|exit:)' "$LOG"
   xsdk can read the log while the title runs, but whether Aurora's FTP server answers during a run hasn't been tried
   yet. Fetch it after the title ends until that's settled.
 
+## Load failures (ticket 05)
+
+`assets/test/` holds four broken Scene files beside `one_splat.xsplat`: `broken_magic`, `broken_version`,
+`broken_truncated` and `broken_sizes` (`.xsplat`). Run each by uploading it with a `scene.txt` naming it. The title
+logs one `FAIL:` with the reason and status, shows its error screen, checks that screen
+(`PASS: the error screen was drawn`), and waits for Back; `exit: status 1` is what passes here.
+
+With no `scene.txt` beside the title, the folder decides: no `.xsplat` at all is the missing-Scene case, more than one
+the ambiguous one. Delete `scene.txt` and the `.xsplat` files that don't belong to the case before the launch.
+
 ## Without FTP: the USB stick
 
 Until FTP is set up, the user copies the files to the stick's `apps/xsplat/<title>/`, moves the stick to the console,

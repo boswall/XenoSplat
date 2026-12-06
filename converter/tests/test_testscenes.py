@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from splatconv.cli import main
-from splatconv.scene_file import SceneFileError, read_scene_file
+from splatconv.scene_file import CHUNK, HEADER, SPLAT, SceneFileError, read_scene_file
 
 
 def test_one_splat_test_scene_reads_back_as_written(tmp_path):
@@ -56,6 +56,7 @@ def test_test_scenes_are_the_same_bytes_every_run(tmp_path):
 
 
 def _broken(tmp_path, name):
+    """The one-Splat Scene file's bytes, the broken Scene file's, and the broken one's path."""
     main(["testscenes", "-o", str(tmp_path)])
     good = (tmp_path / "one_splat.xsplat").read_bytes()
     return good, (tmp_path / f"{name}.xsplat").read_bytes(), tmp_path / f"{name}.xsplat"
@@ -82,7 +83,7 @@ def test_broken_version_differs_from_the_good_file_only_in_its_version(tmp_path)
 def test_broken_truncated_is_the_good_file_cut_short_in_its_splats(tmp_path):
     good, broken, path = _broken(tmp_path, "broken_truncated")
 
-    assert 80 + 48 < len(broken) < len(good) and good.startswith(broken)
+    assert HEADER.itemsize + CHUNK.itemsize < len(broken) < len(good) and good.startswith(broken)
     with pytest.raises(SceneFileError, match=f"{len(broken)} bytes, the header says {len(good)}"):
         read_scene_file(path)
 
@@ -92,5 +93,5 @@ def test_broken_sizes_claims_more_splats_than_the_file_holds(tmp_path):
 
     assert len(broken) == len(good) and broken[:8] == good[:8] and broken[12:] == good[12:]
     assert broken[8:12] == bytes.fromhex("00000002")  # splat_count 2, still one Chunk of 8192
-    with pytest.raises(SceneFileError, match=f"{len(good)} bytes, the header says {len(good) + 16}"):
+    with pytest.raises(SceneFileError, match=f"{len(good)} bytes, the header says {len(good) + SPLAT.itemsize}"):
         read_scene_file(path)

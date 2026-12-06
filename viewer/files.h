@@ -11,12 +11,6 @@ enum {
 	FILES_NAME_BYTES = 128,
 };
 
-// A file the title read but can't use, as its contents don't match their format. The value is NT's; xsdk's kernel.h
-// doesn't name it.
-enum {
-	STATUS_FILE_CORRUPT_ERROR = (int32_t)0xC0000102,
-};
-
 // Reads the whole of the file into memory from malloc, which the caller frees, up to max_bytes. A file that isn't
 // there returns STATUS_OBJECT_NAME_NOT_FOUND without a word, as callers expect some files to be missing; any other
 // failure is logged with the call's name and status.

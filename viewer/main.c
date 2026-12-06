@@ -61,6 +61,10 @@ enum {
 	ERROR_BACK_SCALE = 2,
 };
 
+// The status of a file the title read but can't use, as its contents don't match their format: NT's
+// file_corrupt_status (Wine, include/ntstatus.h), which xsdk's kernel.h doesn't name.
+static const NTSTATUS file_corrupt_status = (NTSTATUS)0xC0000102;
+
 static const char error_heading[] = "The Scene can't be shown";
 static const char error_back[] = "Press Back to quit.";
 
@@ -125,7 +129,9 @@ static void check(const char *name, bool passed);
 static int finish(int status);
 
 // Logs a failure that stops the Scene being drawn as one FAIL line, with its reason and status, and keeps it for the
-// error screen. Returns false, for the caller to return.
+// error screen. Returns false, for the caller to return. The status is the failed call's; where no call returned one
+// (a file that doesn't parse, a bad scene.txt, a camera that can't be drawn from, xsdk_gpu_alloc's NULL), it is the NT
+// status that names the failure, chosen by the title.
 static bool load_failed(Launch *launch, const char *what, const char *reason, NTSTATUS status)
 {
 	snprintf(launch->error, sizeof launch->error, "%s: %s: 0x%08X", what, reason, (unsigned)status);
@@ -197,7 +203,7 @@ static bool load_scene(Launch *launch)
 		return load_failed(launch, what, read_failure(status), status);
 	char reason[SCENE_REASON_BYTES];
 	if (!scene_parse(launch->scene_data, bytes, &launch->scene, reason))
-		return load_failed(launch, what, reason, STATUS_FILE_CORRUPT_ERROR);
+		return load_failed(launch, what, reason, file_corrupt_status);
 	xsdk_log_write("splat: %s: %u Splats in %u Chunks", launch->name, (unsigned)launch->scene.splat_count,
 		(unsigned)launch->scene.chunk_count);
 	check(what, true);
@@ -225,21 +231,21 @@ static bool load_expected_pixels(Launch *launch)
 		return load_failed(launch, what, read_failure(status), status);
 	char reason[PIXELS_REASON_BYTES];
 	if (!pixels_parse(launch->pixels_data, bytes, &launch->expected, reason))
-		return load_failed(launch, what, reason, STATUS_FILE_CORRUPT_ERROR);
+		return load_failed(launch, what, reason, file_corrupt_status);
 	const ExpectedPixels *const expected = &launch->expected;
 	const Camera *const camera = &expected->camera;
 	if (camera->width != FRAME_WIDTH || camera->height != FRAME_HEIGHT || expected->tolerance > MAX_TOLERANCE) {
 		snprintf(reason, sizeof reason, "a %ux%u frame within %u, where the title draws %ux%u",
 			(unsigned)camera->width, (unsigned)camera->height, (unsigned)expected->tolerance, (unsigned)FRAME_WIDTH,
 			(unsigned)FRAME_HEIGHT);
-		return load_failed(launch, what, reason, STATUS_FILE_CORRUPT_ERROR);
+		return load_failed(launch, what, reason, file_corrupt_status);
 	}
 	for (uint32_t i = 0; i < expected->pixel_count; i++) {
 		const ExpectedPixel pixel = pixels_at(expected, i);
 		if (pixel.x >= FRAME_WIDTH || pixel.y >= FRAME_HEIGHT) {
 			snprintf(reason, sizeof reason, "pixel %u at (%u, %u) is outside the frame", (unsigned)i,
 				(unsigned)pixel.x, (unsigned)pixel.y);
-			return load_failed(launch, what, reason, STATUS_FILE_CORRUPT_ERROR);
+			return load_failed(launch, what, reason, file_corrupt_status);
 		}
 	}
 	xsdk_log_write("splat: %s: %u pixels from (%.3f, %.3f, %.3f) towards (%.3f, %.3f, %.3f)", pixels_name,
@@ -496,30 +502,46 @@ static int finish(int status)
 	return status != 0 || failed_count != 0;
 }
 
-// Checks the error screen the GPU has been asked to resolve to address: its background where nothing is drawn, and its
-// heading's text across the row through the heading's middle. Returns whether it could look.
-static bool check_error_screen(uint32_t address)
+// The frame the GPU has been asked to resolve to address, once it has, as a texture to download rows of. False, with
+// the failed call logged, if it can't be read.
+static bool open_frame(uint32_t address, XsdkTexture *frame)
 {
 	NTSTATUS status = xsdk_gpu_wait(xsdk_gpu_fence(), FENCE_TIMEOUT_MS);
 	if (!NT_SUCCESS(status)) {
 		xsdk_log_write("splat: xsdk_gpu_wait failed: 0x%08X", (unsigned)status);
 		return false;
 	}
-	XsdkTexture frame;
-	status = xsdk_texture_init(&frame, XSDK_FORMAT_A8R8G8B8, FRAME_WIDTH, FRAME_HEIGHT, 1, true);
+	// The frame lies in memory as a tiled texture does, so a download untiles it.
+	status = xsdk_texture_init(frame, XSDK_FORMAT_A8R8G8B8, FRAME_WIDTH, FRAME_HEIGHT, 1, true);
 	if (!NT_SUCCESS(status)) {
 		xsdk_log_write("splat: xsdk_texture_init failed: 0x%08X", (unsigned)status);
 		return false;
 	}
-	xsdk_texture_attach(&frame, xsdk_present_pixels(address));
+	xsdk_texture_attach(frame, xsdk_present_pixels(address));
+	return true;
+}
+
+// A downloaded pixel as 0xRRGGBB: each holds its bytes B, G, R, then A (xsdk docs/HARDWARE.md, "A title's buffer on
+// screen").
+static uint32_t frame_rgb(uint32_t pixel)
+{
+	return __builtin_bswap32(pixel) & 0xFFFFFF;
+}
+
+// Checks the error screen the GPU has been asked to resolve to address: its background where nothing is drawn, and its
+// heading's text across the row through the heading's middle. Returns whether it could look.
+static bool check_error_screen(uint32_t address)
+{
+	XsdkTexture frame;
+	if (!open_frame(address, &frame))
+		return false;
 	static uint32_t row[FRAME_WIDTH];
 	const uint32_t y = ERROR_HEADING_TOP + XSDK_TEXT_CELL_HEIGHT * ERROR_HEADING_SCALE / 2;
 	xsdk_texture_download_rows(&frame, 0, y, 1, row, sizeof row);
-	// Each pixel's bytes are B, G, R, then A, as check_frame reads them.
-	const uint32_t background = __builtin_bswap32(row[0]) & 0xFFFFFF;
+	const uint32_t background = frame_rgb(row[0]);
 	uint32_t text_pixels = 0;
 	for (uint32_t x = 0; x < FRAME_WIDTH; x++)
-		text_pixels += (__builtin_bswap32(row[x]) & 0xFFFFFF) == (ERROR_TEXT_ARGB & 0xFFFFFF);
+		text_pixels += frame_rgb(row[x]) == (ERROR_TEXT_ARGB & 0xFFFFFF);
 	const bool passed = background == (ERROR_BACKGROUND_ARGB & 0xFFFFFF) && text_pixels > 0;
 	if (!passed)
 		xsdk_log_write("splat: the error screen's row %u held %06X at its left edge, expected %06X, and %u pixels of "
@@ -542,26 +564,15 @@ static bool within_tolerance(uint32_t actual, uint32_t expected, uint32_t tolera
 // Checks each expected pixel of a frame the GPU has been asked to resolve to address. Returns whether it could look.
 static bool check_frame(const Launch *launch, uint32_t address)
 {
-	NTSTATUS status = xsdk_gpu_wait(xsdk_gpu_fence(), FENCE_TIMEOUT_MS);
-	if (!NT_SUCCESS(status)) {
-		xsdk_log_write("splat: xsdk_gpu_wait failed: 0x%08X", (unsigned)status);
-		return false;
-	}
-	// The frame lies in memory as a tiled texture does, so a download untiles it, and holds each pixel's bytes B, G, R,
-	// then A (xsdk docs/HARDWARE.md, "A title's buffer on screen").
 	XsdkTexture frame;
-	status = xsdk_texture_init(&frame, XSDK_FORMAT_A8R8G8B8, FRAME_WIDTH, FRAME_HEIGHT, 1, true);
-	if (!NT_SUCCESS(status)) {
-		xsdk_log_write("splat: xsdk_texture_init failed: 0x%08X", (unsigned)status);
+	if (!open_frame(address, &frame))
 		return false;
-	}
-	xsdk_texture_attach(&frame, xsdk_present_pixels(address));
 	const ExpectedPixels *const pixels = &launch->expected;
 	for (uint32_t i = 0; i < pixels->pixel_count; i++) {
 		const ExpectedPixel expected = pixels_at(pixels, i);
 		static uint32_t row[FRAME_WIDTH];
 		xsdk_texture_download_rows(&frame, 0, expected.y, 1, row, sizeof row);
-		const uint32_t actual = __builtin_bswap32(row[expected.x]) & 0xFFFFFF;
+		const uint32_t actual = frame_rgb(row[expected.x]);
 		const bool passed = within_tolerance(actual, expected.rgb, pixels->tolerance);
 		if (!passed)
 			xsdk_log_write("splat: pixel (%u, %u) held %06X, expected %06X within %u", (unsigned)expected.x,
