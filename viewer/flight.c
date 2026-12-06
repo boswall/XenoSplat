@@ -3,10 +3,10 @@
 #include <math.h>
 #include <string.h>
 
-// Sticks' and triggers' dead zones, XInput's usual (inside them, the pad reads still).
-static const float left_dead_zone = 7849.0f;
-static const float right_dead_zone = 8689.0f;
-static const float trigger_dead_zone = 30.0f;
+// Sticks' and triggers' dead zones, our own choice: a quarter of a stick's travel and an eighth of a trigger's, inside
+// which the pad reads still, so a resting pad doesn't drift the camera.
+static const float stick_dead_zone = 8192.0f;
+static const float trigger_dead_zone = 32.0f;
 static const float stick_full = 32767.0f;
 static const float trigger_full = 255.0f;
 // Turning at full stick, radians a second; fast movement's multiple of the speed.
@@ -15,12 +15,24 @@ static const float pitch_rate = 1.5f;
 static const float fast_multiple = 4.0f;
 static const float pi = 3.14159265f;
 
-#ifdef VIEWER_BREAK_FLIGHT
-// Broken on purpose: pitch free to pass straight up.
-const float flight_pitch_limit_degrees = 120.0f;
+#ifdef VIEWER_BREAK_PITCH
+// Broken on purpose: pitch free to pass straight up and down.
+static const float pitch_clamp_degrees = 120.0f;
 #else
-const float flight_pitch_limit_degrees = 89.0f;
+static const float pitch_clamp_degrees = FLIGHT_PITCH_CLAMP_DEGREES;
 #endif
+
+float flight_degrees(float radians)
+{
+	return radians * 180.0f / pi;
+}
+
+// Pitch within the clamp, either way.
+static float clamp_pitch(float pitch)
+{
+	const float clamp = pitch_clamp_degrees * pi / 180.0f;
+	return fmaxf(-clamp, fminf(clamp, pitch));
+}
 
 // A stick's two axes past its dead zone, scaled so the edge of the dead zone reads 0 and full reads 1.
 static void stick(int16_t raw_x, int16_t raw_y, float dead_zone, float *x, float *y)
@@ -51,11 +63,6 @@ static void forward_of(float yaw, float pitch, float forward[3])
 	forward[2] = -cosf(yaw) * cosf(pitch);
 }
 
-static float limit(void)
-{
-	return flight_pitch_limit_degrees * pi / 180.0f;
-}
-
 static void to_start(Flight *flight)
 {
 	const Camera *const start = &flight->start;
@@ -65,8 +72,8 @@ static void to_start(Flight *flight)
 	const float length = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
 	flight->yaw = atan2f(d[0], -d[2]);
 	const float pitch = length > 0.0f ? asinf(fmaxf(-1.0f, fminf(1.0f, d[1] / length))) : 0.0f;
-	flight->pitch = fmaxf(-limit(), fminf(limit(), pitch));
-#ifdef VIEWER_BREAK_FLIGHT
+	flight->pitch = clamp_pitch(pitch);
+#ifdef VIEWER_BREAK_START
 	// Broken on purpose: Start lands a degree to the side of the start.
 	flight->yaw += pi / 180.0f;
 	flight->at_start = false;
@@ -83,6 +90,8 @@ void flight_begin(Flight *flight, const Camera *start, float speed)
 	flight->start = *start;
 	flight->speed = speed;
 	to_start(flight);
+	// The flight opens exactly at the start even when Start is broken (VIEWER_BREAK=start), so that only a return
+	// shows the break.
 	flight->at_start = true;
 }
 
@@ -101,8 +110,8 @@ bool flight_update(Flight *flight, const INPUT_GAMEPAD *pad, float dt)
 	float move_y;
 	float look_x;
 	float look_y;
-	stick(pad->thumb_lx, pad->thumb_ly, left_dead_zone, &move_x, &move_y);
-	stick(pad->thumb_rx, pad->thumb_ry, right_dead_zone, &look_x, &look_y);
+	stick(pad->thumb_lx, pad->thumb_ly, stick_dead_zone, &move_x, &move_y);
+	stick(pad->thumb_rx, pad->thumb_ry, stick_dead_zone, &look_x, &look_y);
 	const float rise = trigger(pad->right_trigger) - trigger(pad->left_trigger);
 	if (move_x == 0.0f && move_y == 0.0f && look_x == 0.0f && look_y == 0.0f && rise == 0.0f)
 		return false;
@@ -114,7 +123,7 @@ bool flight_update(Flight *flight, const INPUT_GAMEPAD *pad, float dt)
 		flight->yaw -= 2.0f * pi;
 	else if (flight->yaw < -pi)
 		flight->yaw += 2.0f * pi;
-	flight->pitch = fmaxf(-limit(), fminf(limit(), flight->pitch + look_y * pitch_rate * dt));
+	flight->pitch = clamp_pitch(flight->pitch + look_y * pitch_rate * dt);
 	flight->turned += fabsf(yaw_step) + fabsf(flight->pitch - old_pitch);
 	if (fabsf(flight->pitch) > flight->pitch_reached)
 		flight->pitch_reached = fabsf(flight->pitch);

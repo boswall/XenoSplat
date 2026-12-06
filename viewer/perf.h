@@ -41,6 +41,9 @@ typedef struct {
 	uint32_t missed_at_start;
 } Perf;
 
+// Microseconds on the monotonic clock into us; false, logged the first time, if clock_gettime fails.
+bool perf_now_us(uint64_t *us);
+
 // Takes GPU memory for the clocks; the GPU open. Failures are logged with their status.
 NTSTATUS perf_open(Perf *perf, uint32_t splat_count);
 // After xsdk_present_begin, before the frame's draws: counts the frame, reads back a finished frame's GPU time, queues

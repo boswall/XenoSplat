@@ -29,8 +29,11 @@ typedef struct {
 	float pitch_reached;
 } Flight;
 
-// Pitch stops this far short of straight up and down, degrees.
-extern const float flight_pitch_limit_degrees;
+// Pitch stops here either way, degrees: short of straight up and down, where the view has no right.
+#define FLIGHT_PITCH_CLAMP_DEGREES 89.0f
+
+// Radians in degrees.
+float flight_degrees(float radians);
 
 // Begins at start, moving at speed metres a second at full stick.
 void flight_begin(Flight *flight, const Camera *start, float speed);

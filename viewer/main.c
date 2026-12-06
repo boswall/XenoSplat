@@ -9,13 +9,12 @@
 //
 // For now the Splats are drawn in the Scene file's order; sorting them back to front is ticket 09's.
 
+#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
-#include <math.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
 #include "build_info.h"
 #include "camera.h"
@@ -84,7 +83,7 @@ static const char error_back[] = "Press Back to quit.";
 static const float fov_y = 60.0f;
 // Near is this share of the Scene's reach and far this many times it; at full stick the flight crosses the reach in
 // this many seconds.
-static const float near_share = 1e-4f;
+static const float near_share = 1e-2f;
 static const float far_multiple = 4.0f;
 static const float crossing_seconds = 8.0f;
 // A frame's time step is capped, so that a stall doesn't throw the camera far.
@@ -390,24 +389,25 @@ static void draw(const Launch *launch, const float *constants, const XsdkShader 
 	}
 }
 
-// Seconds since the last call, at most max_step_s; 0 the first time.
+// Seconds since the last call, at most max_step_s; 0 the first time, or if the clock can't be read.
 static float frame_step(uint64_t *last_us)
 {
-	struct timespec now;
-	clock_gettime(CLOCK_MONOTONIC, &now);
-	const uint64_t now_us = (uint64_t)now.tv_sec * 1000000 + (uint64_t)now.tv_nsec / 1000;
+	uint64_t now_us;
+	if (!perf_now_us(&now_us))
+		return 0.0f;
 	const float step = *last_us ? (float)(now_us - *last_us) / 1e6f : 0.0f;
 	*last_us = now_us;
 	return step < max_step_s ? step : max_step_s;
 }
 
-// The flight's checks, once Back ends it: pitch never reached straight up or down, and the camera never rolled.
+// The flight's checks, once Back ends it: pitch never passed its clamp, and the camera never rolled. The pitch check
+// only bites if the right stick held pitch at the clamp, which the log's reached figure shows.
 static void check_flight(const Flight *flight, float most_lean)
 {
-	const float degrees = 180.0f / 3.14159265f;
-	xsdk_log_write("splat: the flight's pitch reached %.2f degrees, its clamp %.0f; the right axis leaned %.2e at most",
-		(double)(flight->pitch_reached * degrees), (double)flight_pitch_limit_degrees, (double)most_lean);
-	check("the flight's pitch stayed short of straight up and down", flight->pitch_reached * degrees < 90.0f);
+	const float reached = flight_degrees(flight->pitch_reached);
+	xsdk_log_write("splat: the flight's pitch reached %.3f degrees, its clamp %.0f; the right axis leaned %.2e at most",
+		(double)reached, (double)FLIGHT_PITCH_CLAMP_DEGREES, (double)most_lean);
+	check("the flight's pitch never passed its clamp", reached <= FLIGHT_PITCH_CLAMP_DEGREES + 0.001f);
 	check("the camera never rolled", most_lean <= max_level_error);
 }
 
@@ -423,28 +423,33 @@ static bool draw_until_back(const Launch *launch, const XsdkShader *vertex, cons
 	snprintf(label, sizeof label, "splat experiment %s, built %s", build_commit, build_time);
 	static Flight flight;
 	flight_begin(&flight, &launch->camera, launch->speed);
-	float constants[CAMERA_CONSTANT_GROUPS * 4];
-	camera_constants(&launch->camera, constants);
+	// prepare has drawn from this camera already, unless the Scene can't be drawn, when nothing reads the constants.
+	float constants[CAMERA_CONSTANT_GROUPS * 4] = { 0 };
+	if (!launch->error[0] && !camera_constants(&launch->camera, constants))
+		xsdk_log_write("splat: the launch's camera can't be drawn from");
 	float most_lean = 0.0f;
 	uint64_t last_us = 0;
 	bool checked = false;
 	for (uint32_t frame = 0;; frame++) {
 		INPUT_STATE input = { 0 };
-		const bool pad = XamInputGetState(0, 0, &input) == ERROR_SUCCESS;
-		if (pad && input.gamepad.buttons & INPUT_GAMEPAD_BACK)
+		const bool pad_read = XamInputGetState(0, 0, &input) == ERROR_SUCCESS;
+		if (pad_read && input.gamepad.buttons & INPUT_GAMEPAD_BACK)
 			break;
 		const float flown = flight.flown;
 		const float turned = flight.turned;
 		const float step = frame_step(&last_us);
-		const bool returned = pad && !launch->error[0] && flight_update(&flight, &input.gamepad, step);
+		const bool returned = pad_read && !launch->error[0] && flight_update(&flight, &input.gamepad, step);
 		if (returned)
 			xsdk_log_write("splat: Start, after flying %.3f m and turning %.1f degrees", (double)flown,
-				(double)(turned * 180.0f / 3.14159265f));
+				(double)flight_degrees(turned));
 		Camera camera;
 		flight_camera(&flight, &camera);
 		// Pitch stops short of straight up and down, so the camera can always be drawn from; if it couldn't, the last
-		// constants stay.
-		if (camera_constants(&camera, constants) && fabsf(constants[1]) > most_lean)
+		// constants stay. constants[1] is the view's right axis's y: 0 while the camera stays level.
+		if (!camera_constants(&camera, constants))
+			xsdk_log_write(
+				"splat: frame %u: the flight's camera can't be drawn from; the last one stays", (unsigned)frame);
+		else if (fabsf(constants[1]) > most_lean)
 			most_lean = fabsf(constants[1]);
 		uint32_t address;
 		const NTSTATUS status = xsdk_present_begin(&address, BEGIN_TIMEOUT_MS);

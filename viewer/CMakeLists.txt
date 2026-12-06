@@ -4,19 +4,23 @@
 cmake_minimum_required(VERSION 3.25)
 project(splat C)
 
-# Break the viewer on purpose, one way at a time, so that the checks meant to catch it can be seen to fail:
+# Break the viewer on purpose, so that the checks meant to catch it can be seen to fail. One break, or a list of breaks
+# that don't hide each other ("start;pitch"):
 #   focal       the projection a quarter too wide (one_splat's edge pixels fail)
 #   heading     the error screen's heading drawn in its background's colour (its check fails)
 #   quaternion  each rotation's w and x swapped (stretched fails)
 #   dilation    no 0.3 px² added to the 2D covariance (stretched's thin Splat fails)
-#   flight      Start lands a degree off, pitch isn't clamped, and up leans 5 degrees (each flight check fails)
+#   start       Start lands a degree to the side of the Start camera (the after-Start pixel checks fail)
+#   pitch       pitch clamped at 120 degrees, not 89 (the pitch check fails once the right stick holds it past 89)
+#   roll        up leans 5 degrees (the roll check fails, and so do a check run's pixels)
 set(VIEWER_BREAK "" CACHE STRING
-	"Break the viewer on purpose: focal, heading, quaternion, dilation or flight; empty for none")
-set(breaks focal heading quaternion dilation flight)
-set_property(CACHE VIEWER_BREAK PROPERTY STRINGS "" ${breaks})
-if(VIEWER_BREAK AND NOT VIEWER_BREAK IN_LIST breaks)
-	message(FATAL_ERROR "VIEWER_BREAK=${VIEWER_BREAK}: expected one of ${breaks}, or empty")
-endif()
+	"Break the viewer on purpose: a list of focal, heading, quaternion, dilation, start, pitch and roll; empty for none")
+set(breaks focal heading quaternion dilation start pitch roll)
+foreach(break_name IN LISTS VIEWER_BREAK)
+	if(NOT break_name IN_LIST breaks)
+		message(FATAL_ERROR "VIEWER_BREAK=${VIEWER_BREAK}: ${break_name} isn't one of ${breaks}")
+	endif()
+endforeach()
 
 # The target names the .xex and its log, so Aurora's file browser shows splat_experiment.xex.
 set(title splat_experiment)
@@ -32,10 +36,10 @@ add_dependencies(${title} build_info)
 target_include_directories(${title} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 set_target_properties(${title} PROPERTIES C_STANDARD 17 C_EXTENSIONS ON)
 target_compile_options(${title} PRIVATE -Wall -Wextra -Werror)
-if(VIEWER_BREAK)
-	string(TOUPPER "${VIEWER_BREAK}" break_name)
+foreach(break_name IN LISTS VIEWER_BREAK)
+	string(TOUPPER "${break_name}" break_name)
 	target_compile_definitions(${title} PRIVATE VIEWER_BREAK_${break_name})
-endif()
+endforeach()
 # Writes splat_experiment_shaders.h, with splat_vert and splat_frag.
 xsdk_add_shaders(${title} splat.vert splat.frag)
 xsdk_add_xex(${title} NAME "splat experiment")

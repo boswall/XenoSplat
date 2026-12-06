@@ -1,5 +1,6 @@
 #include "perf.h"
 
+#include <errno.h>
 #include <string.h>
 #include <time.h>
 
@@ -18,11 +19,18 @@ enum {
 // The GPU's clock, 498.75 ticks a microsecond (xsdk include/xsdk/gpu.h).
 static const double gpu_ticks_per_ms = 498750.0;
 
-static uint64_t now_us(void)
+bool perf_now_us(uint64_t *us)
 {
+	static bool logged;
 	struct timespec now;
-	clock_gettime(CLOCK_MONOTONIC, &now);
-	return (uint64_t)now.tv_sec * 1000000 + (uint64_t)now.tv_nsec / 1000;
+	if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
+		if (!logged)
+			xsdk_log_write("splat: clock_gettime failed: errno %d", errno);
+		logged = true;
+		return false;
+	}
+	*us = (uint64_t)now.tv_sec * 1000000 + (uint64_t)now.tv_nsec / 1000;
+	return true;
 }
 
 static uint32_t missed_vblanks(void)
@@ -102,7 +110,9 @@ static void log_period(const Perf *perf, uint64_t now)
 
 void perf_frame_start(Perf *perf, uint32_t frame)
 {
-	const uint64_t now = now_us();
+	uint64_t now;
+	if (!perf_now_us(&now))
+		now = perf->last_begin_us;
 	if (frame == 0) {
 		start_period(perf, now);
 	} else {

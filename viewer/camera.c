@@ -50,8 +50,8 @@ bool camera_constants(const Camera *camera, float constants[CAMERA_CONSTANT_GROU
 		camera->target[2] - camera->eye[2] };
 	if (!normalise(forward))
 		return false;
-#ifdef VIEWER_BREAK_FLIGHT
-	// Broken on purpose: up leans 5 degrees, so every view rolls.
+#ifdef VIEWER_BREAK_ROLL
+	// Broken on purpose: up leans 5 degrees about Z, so every view with any part along Z rolls.
 	static const float world_up[3] = { 0.0871557f, 0.9961947f, 0.0f };
 #else
 	static const float world_up[3] = { 0.0f, 1.0f, 0.0f };
