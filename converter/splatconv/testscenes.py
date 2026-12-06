@@ -13,6 +13,13 @@ from splatconv.scene import Scene
 from splatconv.scene_file import read_scene_file, write_scene_file
 
 
+def _from_2m() -> dict:
+    """The Start camera and background every Test scene so far shares: 2 m along +Z, looking at the origin, over
+    black."""
+    return {"start_position": np.array([0.0, 0.0, 2.0]), "start_target": np.array([0.0, 0.0, 0.0]),
+            "background": np.array([0.0, 0.0, 0.0])}
+
+
 def one_splat() -> Scene:
     """One round Splat at the origin, seen from 2 m along +Z."""
     return Scene(
@@ -21,9 +28,7 @@ def one_splat() -> Scene:
         rotations=np.array([[1.0, 0.0, 0.0, 0.0]]),
         colours=np.array([[1.0, 0.5, 0.25]]),
         opacities=np.array([0.8]),
-        start_position=np.array([0.0, 0.0, 2.0]),
-        start_target=np.array([0.0, 0.0, 0.0]),
-        background=np.array([0.0, 0.0, 0.0]),
+        **_from_2m(),
     )
 
 
@@ -41,9 +46,7 @@ def grid() -> Scene:
         rotations=np.tile([1.0, 0.0, 0.0, 0.0], (n, 1)),
         colours=np.stack([red, green, 1.0 - 0.5 * red], axis=1),
         opacities=np.full(n, 0.9),
-        start_position=np.array([0.0, 0.0, 2.0]),
-        start_target=np.array([0.0, 0.0, 0.0]),
-        background=np.array([0.0, 0.0, 0.0]),
+        **_from_2m(),
     )
 
 
@@ -57,29 +60,30 @@ def _about(axis, degrees: float) -> np.ndarray:
 def stretched() -> Scene:
     """Stretched Splats at several orientations, seen from 2 m along +Z: checks covariance and rotation.
 
-    The top row lies flat in the plane z = 0, each turned about Z by its own angle. The bottom row is tilted out of the
-    plane about Y, X and a slanted axis, then ends with a Splat thinner than a pixel across (0.16 px), which only the
-    0.3 px² dilation widens enough to colour the pixels beside its centre."""
+    The top row lies flat in the plane z = 0, each turned about Z by its own angle; the bottom row is tilted out of the
+    plane about Y, X and a slanted axis. At the origin, which lands on the frame's centre pixel, lies a level Splat
+    thinner than a pixel across (0.16 px): only the 0.3 px² dilation widens it enough to colour the pixels a whole
+    pixel above and below its centre. It is dim, so that a sub-pixel difference between the console and the PC moves
+    those steep pixels by less than the tolerance."""
     flat_angles = [0.0, 30.0, 60.0, 90.0, 135.0]
     tilted = [_about([0, 1, 0], 60.0), _about([1, 0, 0], 45.0), _about([1, 1, 1], 50.0)]
     n_flat = len(flat_angles)
     positions = [[-1.6 + 0.8 * k, 0.5, 0.0] for k in range(n_flat)]
-    positions += [[-1.2 + 0.8 * k, -0.5, 0.0] for k in range(len(tilted) + 1)]
+    positions += [[-0.8 + 0.8 * k, -0.5, 0.0] for k in range(len(tilted))] + [[0.0, 0.0, 0.0]]
     scales = [[0.12, 0.025, 0.0005]] * n_flat + [[0.12, 0.025, 0.025]] * len(tilted) + [[0.15, 0.0005, 0.0005]]
-    rotations = [_about([0, 0, 1], a) for a in flat_angles] + tilted + [_about([0, 0, 1], 20.0)]
+    rotations = [_about([0, 0, 1], a) for a in flat_angles] + tilted + [_about([0, 0, 1], 0.0)]
     n = len(positions)
     hue = np.arange(n) / n
     colours = np.stack([0.5 + 0.5 * np.cos(2 * np.pi * hue), 0.5 + 0.5 * np.cos(2 * np.pi * (hue - 1 / 3)),
                         0.5 + 0.5 * np.cos(2 * np.pi * (hue - 2 / 3))], axis=1)
+    colours[-1] = [0.35, 0.28, 0.21]
     return Scene(
         positions=np.array(positions),
         scales=np.array(scales),
         rotations=np.array(rotations),
         colours=colours,
         opacities=np.full(n, 0.9),
-        start_position=np.array([0.0, 0.0, 2.0]),
-        start_target=np.array([0.0, 0.0, 0.0]),
-        background=np.array([0.0, 0.0, 0.0]),
+        **_from_2m(),
     )
 
 

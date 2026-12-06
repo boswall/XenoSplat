@@ -3,6 +3,7 @@ import pytest
 
 from splatconv.cli import main
 from splatconv.pixels_file import read_expected_pixels
+from splatconv.render import TOLERANCE
 from splatconv.scene_file import CHUNK, HEADER, SPLAT, SceneFileError, read_scene_file
 
 
@@ -104,7 +105,18 @@ def test_broken_sizes_claims_more_splats_than_the_file_holds(tmp_path):
 # 0.9 m, every 0.6 m, on the plane z = 0, seen from 2 m along +Z. The focal length is 360 / tan 30° = 623.54 px, so a
 # point (x, y, 0) lands at (640 + 311.77 x, 360 - 311.77 y). Each Splat is round, 0.05 m across each axis (15.6 px),
 # with opacity 0.9 over black, so its centre pixel, under half a pixel from the centre, holds 0.9 of its colour.
-GRID_HALF_FOCAL = 360 / np.tan(np.radians(30)) / 2
+PIXELS_PER_METRE_AT_2M = 360 / np.tan(np.radians(30)) / 2
+
+
+def _screen(scene, i):
+    """By hand: where Splat i's centre lands, for a Splat on the plane z = 0 seen from 2 m along +Z."""
+    return np.array([640 + PIXELS_PER_METRE_AT_2M * scene.positions[i, 0],
+                     360 - PIXELS_PER_METRE_AT_2M * scene.positions[i, 1]])
+
+
+def _angle_about_z(scene, i):
+    """Splat i's turn about Z, radians, for a rotation about Z alone."""
+    return 2 * np.arctan2(scene.rotations[i, 3], scene.rotations[i, 0])
 
 
 def test_grid_test_scene_puts_each_splat_where_the_projection_says(tmp_path):
@@ -116,7 +128,7 @@ def test_grid_test_scene_puts_each_splat_where_the_projection_says(tmp_path):
     for row in range(4):
         for column in range(7):
             x, y = -1.8 + 0.6 * column, -0.9 + 0.6 * row
-            pixel = (round(640 + GRID_HALF_FOCAL * x), round(360 - GRID_HALF_FOCAL * y))
+            pixel = (round(640 + PIXELS_PER_METRE_AT_2M * x), round(360 - PIXELS_PER_METRE_AT_2M * y))
             colour = scene.colours[7 * row + column]
             assert pixel in expected, (row, column)
             np.testing.assert_allclose(expected[pixel], 0.9 * 255 * colour, atol=2, err_msg=str((row, column)))
@@ -126,15 +138,14 @@ def test_grid_test_scene_puts_each_splat_where_the_projection_says(tmp_path):
 
 def _flat_splat_colour(scene, i, pixel):
     """By hand: the colour Splat i alone gives pixel (x, y) over black, for a Splat lying flat in the plane z = 0 and
-    turned only about Z, seen from 2 m along +Z. Its depth adds nothing to the ellipse there, so the 2D covariance is
-    the scales times GRID_HALF_FOCAL, turned by the Splat's angle (screen y grows down), plus 0.3 px² across both axes.
-    Uses the values as stored."""
-    w, z = scene.rotations[i, 0], scene.rotations[i, 3]
-    angle = 2 * np.arctan2(z, w)
-    centre = np.array([640 + GRID_HALF_FOCAL * scene.positions[i, 0], 360 - GRID_HALF_FOCAL * scene.positions[i, 1]])
+    turned only about Z, seen from 2 m along +Z. Its depth adds next to nothing to the ellipse there (under 0.02 px²),
+    so the 2D covariance is the scales times PIXELS_PER_METRE_AT_2M, turned by the Splat's angle (screen y grows
+    down), plus 0.3 px² across both axes. Uses the values as stored."""
+    angle = _angle_about_z(scene, i)
+    centre = _screen(scene, i)
     major = np.array([np.cos(angle), -np.sin(angle)])
     minor = np.array([np.sin(angle), np.cos(angle)])
-    sigmas = np.sqrt((GRID_HALF_FOCAL * scene.scales[i, :2]) ** 2 + 0.3)
+    sigmas = np.sqrt((PIXELS_PER_METRE_AT_2M * scene.scales[i, :2]) ** 2 + 0.3)
     offset = np.asarray(pixel, float) - centre
     a, b = offset @ major / sigmas[0], offset @ minor / sigmas[1]
     if abs(a) > 3 or abs(b) > 3:
@@ -151,8 +162,7 @@ def test_stretched_test_scene_draws_each_flat_splat_along_its_angle(tmp_path):
     flat = [i for i in range(len(scene))
             if abs(scene.rotations[i, 1]) < 1e-9 and abs(scene.rotations[i, 2]) < 1e-9 and scene.scales[i, 2] < 0.001]
     assert len(flat) >= 5 and len(scene) - len(flat) >= 3
-    angles = {round(float(np.degrees(2 * np.arctan2(scene.rotations[i, 3], scene.rotations[i, 0])))) % 180
-              for i in flat}
+    angles = {round(float(np.degrees(_angle_about_z(scene, i)))) % 180 for i in flat}
     assert len(angles) >= 5, angles
     checked = 0
     for p in pixels:
@@ -170,14 +180,15 @@ def test_stretched_test_scene_has_a_splat_only_the_dilation_makes_visible_off_it
     pixels = read_expected_pixels(tmp_path / "stretched.pixels").pixels
 
     # Undilated, a minor axis under 0.17 px reaches its 3 sigma cutoff within half a pixel of the centre, so a pixel
-    # further out along it would keep the background. Dilated, its sigma is about 0.57 px, and such a pixel takes colour.
-    thin = [i for i in range(len(scene)) if GRID_HALF_FOCAL * scene.scales[i, 1] < 0.17]
+    # further out along it would keep the background. Dilated, its sigma is about 0.57 px, and such a pixel takes
+    # colour.
+    thin = [i for i in range(len(scene)) if PIXELS_PER_METRE_AT_2M * scene.scales[i, 1] < 0.17]
     assert len(thin) == 1
     i = thin[0]
-    centre = np.array([640 + GRID_HALF_FOCAL * scene.positions[i, 0], 360 - GRID_HALF_FOCAL * scene.positions[i, 1]])
-    angle = 2 * np.arctan2(scene.rotations[i, 3], scene.rotations[i, 0])
+    centre = _screen(scene, i)
+    angle = _angle_about_z(scene, i)
     minor = np.array([np.sin(angle), np.cos(angle)])
-    undilated_reach = 3 * GRID_HALF_FOCAL * scene.scales[i, 1]
+    undilated_reach = 3 * PIXELS_PER_METRE_AT_2M * scene.scales[i, 1]
     across = [p for p in pixels if abs((np.array([p.x, p.y]) - centre) @ minor) > undilated_reach + 0.1]
-    lit = [p for p in across if np.linalg.norm(np.array([p.x, p.y]) - centre) < 2 and max(p.rgb) > 4 * 3]
+    lit = [p for p in across if np.linalg.norm(np.array([p.x, p.y]) - centre) < 2 and max(p.rgb) > 3 * TOLERANCE]
     assert lit, across

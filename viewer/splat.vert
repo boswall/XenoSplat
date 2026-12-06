@@ -69,7 +69,9 @@ void main()
 	float half_diff = 0.5 * (a - c);
 	float radius = sqrt(half_diff * half_diff + b * b);
 	float l1 = mid + radius;
-	float l2 = max(mid - radius, dilation);
+	// Never below the dilation, which rounding could otherwise undercut, nor 0, which the dilation-broken build
+	// could reach.
+	float l2 = max(mid - radius, max(dilation, 1e-6));
 	vec2 e1 = vec2(b, l1 - a);
 	vec2 e2 = vec2(l1 - c, b);
 	vec2 e = dot(e1, e1) > dot(e2, e2) ? e1 : e2;

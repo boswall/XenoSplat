@@ -2,7 +2,9 @@
 
 #include <math.h>
 
-// px², added to both diagonal entries of each Splat's 2D covariance (converter/FORMAT.md, "Drawing rules").
+// px², added to both diagonal entries of each Splat's 2D covariance (converter/FORMAT.md, "Drawing rules"). A drawing
+// rule rather than the camera's, it rides in the camera's constants so that the title can be built without it
+// (VIEWER_BREAK=dilation) and seen to fail.
 #ifdef VIEWER_BREAK_DILATION
 // Broken on purpose: no dilation, so a Splat thinner than a pixel stays too thin to colour the pixels beside it.
 static const float dilation = 0.0f;

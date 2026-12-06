@@ -106,6 +106,19 @@ grep -E '^(FAIL:|checks:|bench:|exit:)' "$LOG"
   xsdk can read the log while the title runs, but whether Aurora's FTP server answers during a run hasn't been tried
   yet. Fetch it after the title ends until that's settled.
 
+## Broken builds
+
+Each check is seen to fail once, from a build broken on purpose in its own folder. `VIEWER_BREAK` names the break
+(`viewer/CMakeLists.txt` lists them: `focal`, `heading`, `quaternion`, `dilation`):
+
+```sh
+cmake -S viewer -B viewer/build-dilation -G Ninja -DCMAKE_TOOLCHAIN_FILE=$(realpath ../xsdk)/cmake/xsdk.cmake \
+  -DXSDK_TOOLCHAIN=$HOME/xsdk-gcc -DCMAKE_BUILD_TYPE=RelWithDebInfo -DVIEWER_BREAK=dilation
+cmake --build viewer/build-dilation
+```
+
+Upload its `.xex` in place of the good one for that run, and the good one again after it.
+
 ## Load failures (ticket 05)
 
 `assets/test/` holds four broken Scene files beside `one_splat.xsplat`: `broken_magic`, `broken_version`,
