@@ -6,12 +6,23 @@ project(splat C)
 
 option(VIEWER_BREAK "Break the viewer on purpose, so its checks fail" OFF)
 
-add_executable(splat main.c camera.c files.c pixels.c scene.c)
-set_target_properties(splat PROPERTIES C_STANDARD 17 C_EXTENSIONS ON)
-target_compile_options(splat PRIVATE -Wall -Wextra -Werror)
+# The target names the .xex and its log, so Aurora's file browser shows splat_experiment.xex.
+set(title splat_experiment)
+# The build's commit and time, written again each build (build_info.cmake).
+set(build_info "${CMAKE_CURRENT_BINARY_DIR}/build_info.c")
+add_custom_target(build_info
+	COMMAND "${CMAKE_COMMAND}" -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR} -DOUT=${build_info} -P
+		"${CMAKE_CURRENT_SOURCE_DIR}/build_info.cmake"
+	BYPRODUCTS "${build_info}"
+	VERBATIM)
+add_executable(${title} main.c camera.c files.c pixels.c scene.c "${build_info}")
+add_dependencies(${title} build_info)
+target_include_directories(${title} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+set_target_properties(${title} PROPERTIES C_STANDARD 17 C_EXTENSIONS ON)
+target_compile_options(${title} PRIVATE -Wall -Wextra -Werror)
 if(VIEWER_BREAK)
-	target_compile_definitions(splat PRIVATE VIEWER_BREAK)
+	target_compile_definitions(${title} PRIVATE VIEWER_BREAK)
 endif()
-# Writes splat_shaders.h, with splat_vert and splat_frag.
-xsdk_add_shaders(splat splat.vert splat.frag)
-xsdk_add_xex(splat)
+# Writes splat_experiment_shaders.h, with splat_vert and splat_frag.
+xsdk_add_shaders(${title} splat.vert splat.frag)
+xsdk_add_xex(${title} NAME "splat experiment")

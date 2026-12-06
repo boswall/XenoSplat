@@ -35,7 +35,7 @@ the hard disk: `Hdd1/splat/`.
 ### 1. Build
 
 ```sh
-cmake --build viewer/build          # makes viewer/build/splat.xex
+cmake --build viewer/build          # makes viewer/build/splat_experiment.xex
 ```
 
 ### 2. Put the files beside the .xex
@@ -52,7 +52,7 @@ echo "$PC 7371" > /tmp/net_log.txt
 Upload what changed. A Scene file can be tens of MB, so skip it when it hasn't changed since the last run:
 
 ```sh
-for f in viewer/build/splat.xex /tmp/net_log.txt <scene.txt, .xsplat, ... as this run needs>; do
+for f in viewer/build/splat_experiment.xex /tmp/net_log.txt <scene.txt, .xsplat, ... as this run needs>; do
   curl -sS -T "$f" --ftp-create-dirs ftp://$X360_HOST/Hdd1/splat/ --user $X360_USER:$X360_PASS
 done
 ```
@@ -71,7 +71,11 @@ python3 ../xsdk/tools/net_log.py --out net_log --seconds 300 &
 
 Then ask the user, saying exactly what to launch and what to do:
 
-> Launch `Hdd1/splat/splat.xex` from Aurora's file browser. Wait for the frame, then press Back to end it.
+> Launch `Hdd1/splat/splat_experiment.xex` from Aurora's file browser. Wait for the frame, then press Back to end it.
+
+The title shows its build in the bottom-left corner from its third frame, `splat experiment <commit>, built <time>`,
+and logs the same as its first `splat:` line, so both the screen and the log say which build ran. A `+` after the
+commit means the viewer's files had changed since it.
 
 Name the hard disk's folder each time: the USB stick may still hold an older copy of the title, and a launch of that
 one leaves no new log on `Hdd1` and nothing on the listener.
@@ -96,7 +100,7 @@ grep -E '^(FAIL:|checks:|bench:|exit:)' "$LOG"
   the console instead:
 
   ```sh
-  curl -sS ftp://$X360_HOST/Hdd1/splat/splat.log --user $X360_USER:$X360_PASS
+  curl -sS ftp://$X360_HOST/Hdd1/splat/splat_experiment.log --user $X360_USER:$X360_PASS
   ```
 
   xsdk can read the log while the title runs, but whether Aurora's FTP server answers during a run hasn't been tried

@@ -15,11 +15,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "build_info.h"
 #include "camera.h"
 #include "files.h"
 #include "pixels.h"
 #include "scene.h"
-#include "splat_shaders.h"
+#include "splat_experiment_shaders.h"
 #include "xsdk/gpu.h"
 #include "xsdk/kernel.h"
 #include "xsdk/log.h"
@@ -59,6 +60,12 @@ enum {
 	ERROR_COLUMNS = (FRAME_WIDTH - 2 * ERROR_LEFT) / XSDK_TEXT_CELL_WIDTH,
 	ERROR_BACK_TOP = 480,
 	ERROR_BACK_SCALE = 2,
+	// The build's label, in the bottom-left corner from frame 2, once the checks have looked at frame 1.
+	LABEL_LEFT = 16,
+	LABEL_TOP = FRAME_HEIGHT - 16 - XSDK_TEXT_CELL_HEIGHT,
+	LABEL_ARGB = 0xFF909090,
+	LABEL_FIRST_FRAME = 2,
+	LABEL_BYTES = 96,
 };
 
 // The status of a file the title read but can't use, as its contents don't match their format: NT's
@@ -331,7 +338,7 @@ static void wrap(const char *text, uint32_t columns, char *lines, size_t bytes)
 
 // The plain error screen: the heading, the failure as its FAIL line gives it, and how to leave. Without text, only its
 // background.
-static void draw_error_screen(const char *lines, bool text, uint32_t address)
+static void draw_error_screen(const char *lines, bool text)
 {
 	xsdk_gpu_set_target(FRAME_WIDTH, FRAME_HEIGHT);
 	if (text) {
@@ -344,11 +351,9 @@ static void draw_error_screen(const char *lines, bool text, uint32_t address)
 		xsdk_text_draw(ERROR_LEFT, ERROR_DETAIL_TOP, 1, ERROR_TEXT_ARGB, lines);
 		xsdk_text_draw(ERROR_LEFT, ERROR_BACK_TOP, ERROR_BACK_SCALE, ERROR_TEXT_ARGB, error_back);
 	}
-	xsdk_gpu_resolve(address, FRAME_WIDTH, FRAME_HEIGHT, ERROR_BACKGROUND_ARGB);
 }
 
-static void draw(const Launch *launch, const XsdkShader *vertex, const XsdkShader *pixel, const XsdkBlendState *blend,
-	uint32_t address)
+static void draw(const Launch *launch, const XsdkShader *vertex, const XsdkShader *pixel, const XsdkBlendState *blend)
 {
 	// The target and the resolve both undo blending and the shaders, so they are set again each frame.
 	xsdk_gpu_set_target(FRAME_WIDTH, FRAME_HEIGHT);
@@ -363,17 +368,17 @@ static void draw(const Launch *launch, const XsdkShader *vertex, const XsdkShade
 		xsdk_gpu_set_vertices(1, base + RECORDS_OFFSET, launch->splat_count * DRAW_RECORD_BYTES);
 		xsdk_gpu_draw_instanced(XSDK_PRIMITIVE_TRIANGLE_LIST, CORNERS, 0, launch->splat_count);
 	}
-	// Copies the frame into the front buffer, then clears eDRAM to the background for the next one.
-	xsdk_gpu_resolve(address, FRAME_WIDTH, FRAME_HEIGHT, launch->background_argb);
 }
 
-// Draws the Scene, or the error screen if it can't be drawn, until Back. Returns whether frame 1 was drawn and, in a
-// check run or on the error screen, checked.
+// Draws the Scene, or the error screen if it can't be drawn, until Back, with the build's label once text is open.
+// Returns whether frame 1 was drawn and, in a check run or on the error screen, checked.
 static bool draw_until_back(const Launch *launch, const XsdkShader *vertex, const XsdkShader *pixel,
 	const XsdkBlendState *blend, bool text)
 {
 	static char lines[ERROR_BYTES + ERROR_BYTES / ERROR_COLUMNS + 1];
 	wrap(launch->error, ERROR_COLUMNS, lines, sizeof lines);
+	char label[LABEL_BYTES];
+	snprintf(label, sizeof label, "splat experiment %s, built %s", build_commit, build_time);
 	bool checked = false;
 	for (uint32_t frame = 0;; frame++) {
 		INPUT_STATE input = { 0 };
@@ -386,9 +391,15 @@ static bool draw_until_back(const Launch *launch, const XsdkShader *vertex, cons
 			return checked;
 		}
 		if (launch->error[0])
-			draw_error_screen(lines, text, address);
+			draw_error_screen(lines, text);
 		else
-			draw(launch, vertex, pixel, blend, address);
+			draw(launch, vertex, pixel, blend);
+		// Not on the frames the checks look at, so that it never covers a pixel they read.
+		if (text && frame >= LABEL_FIRST_FRAME)
+			xsdk_text_draw(LABEL_LEFT, LABEL_TOP, 1, LABEL_ARGB, label);
+		// Copies the frame into the front buffer, then clears eDRAM to the background for the next one.
+		xsdk_gpu_resolve(address, FRAME_WIDTH, FRAME_HEIGHT,
+			launch->error[0] ? ERROR_BACKGROUND_ARGB : launch->background_argb);
 		// Frame 0's background is whatever eDRAM held, so the checks look at frame 1.
 		if (frame == 1 && launch->error[0])
 			checked = check_error_screen(address);
@@ -400,6 +411,7 @@ static bool draw_until_back(const Launch *launch, const XsdkShader *vertex, cons
 
 int main(void)
 {
+	xsdk_log_write("splat: splat experiment %s, built %s", build_commit, build_time);
 	xsdk_log_write("splat: the Scene beside the title; press Back to end");
 	const NTSTATUS splash = xsdk_splash_show(SPLASH_MS);
 	if (!NT_SUCCESS(splash))
@@ -443,13 +455,11 @@ int main(void)
 	launch.background_argb = 0xFF000000u;
 	// A Scene that can't be drawn shows the error screen until Back.
 	const bool drawable = prepare(&launch);
-	bool text = false;
-	if (!drawable) {
-		status = xsdk_text_open();
-		text = NT_SUCCESS(status);
-		if (!text)
-			xsdk_log_write("splat: xsdk_text_open failed: 0x%08X", (unsigned)status);
-	}
+	// Text draws the build's label, and the error screen. Without it the Scene is still drawn, unlabelled.
+	status = xsdk_text_open();
+	const bool text = NT_SUCCESS(status);
+	if (!text)
+		xsdk_log_write("splat: xsdk_text_open failed: 0x%08X", (unsigned)status);
 	uint32_t width = 0;
 	uint32_t height = 0;
 	status = xsdk_present_open(XSDK_DISPLAY_720P, BUFFERS, SWAP_INTERVAL, &width, &height);
