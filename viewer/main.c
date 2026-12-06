@@ -388,9 +388,9 @@ static void draw_error_screen(const char *lines, bool text)
 	}
 }
 
-// Draws the Splats from the instance buffer the sort last filled, then fences the draw, so that the sort knows when the
-// GPU has finished reading that buffer.
-static void draw(const Launch *launch, Sorter *sorter, int32_t buffer, const float *constants, const XsdkShader *vertex,
+// Draws the Splats from the instance buffer the sort last filled, then fences the draw. Returns the fence, which tells
+// the sort when the GPU has finished reading that buffer; 0 if nothing was drawn.
+static uint32_t draw(const Launch *launch, int32_t buffer, const float *constants, const XsdkShader *vertex,
 	const XsdkShader *pixel, const XsdkBlendState *blend)
 {
 	// The target and the resolve both undo blending and the shaders, so they are set again each frame.
@@ -405,8 +405,9 @@ static void draw(const Launch *launch, Sorter *sorter, int32_t buffer, const flo
 		xsdk_gpu_set_vertices(
 			1, xsdk_gpu_address(launch->buffers[buffer]), launch->splat_count * DRAW_RECORD_BYTES);
 		xsdk_gpu_draw_instanced(XSDK_PRIMITIVE_TRIANGLE_LIST, CORNERS, 0, launch->splat_count);
-		sorter_drawn(sorter, xsdk_gpu_fence());
+		return xsdk_gpu_fence();
 	}
+	return 0;
 }
 
 // Seconds since the last call, at most max_step_s; 0 the first time, or if the clock can't be read.
@@ -485,12 +486,13 @@ static bool draw_until_back(const Launch *launch, Sorter *sorter, const XsdkShad
 			draw_error_screen(lines, text);
 		} else {
 			// A frame the checks look at is drawn in its own camera's order; others may draw the last order done.
-			bool took;
-			SortTimes times;
-			const int32_t buffer = sorter_frame(sorter, &camera, check_now, &took, &times);
-			if (took && perf)
-				perf_sorted(perf, times.sort_us, times.copy_us);
-			draw(launch, sorter, buffer, constants, vertex, pixel, blend);
+			SortTaken taken;
+			const int32_t buffer = sorter_frame(sorter, &camera, check_now, &taken);
+			if (taken.taken && perf)
+				perf_sorted(perf, taken.sort_us, taken.copy_us);
+			const uint32_t fence = draw(launch, buffer, constants, vertex, pixel, blend);
+			if (fence)
+				sorter_drawn(sorter, fence);
 		}
 		// Not on a frame the checks look at, so that it never covers a pixel they read.
 		if (text && frame >= LABEL_FIRST_FRAME && !check_now)
@@ -592,13 +594,13 @@ int main(void)
 		check("a frame was drawn and checked", false);
 	xsdk_present_close();
 	// The worker stops before the memory it reads and writes is freed.
-	uint32_t sorts;
-	uint32_t overlapped;
-	sorter_close(&sorter, &sorts, &overlapped);
+	const SortCounts sorts = sorter_close(&sorter);
 	if (drawable) {
-		xsdk_log_write("splat: %u sorts, %u of them over a buffer a queued draw might read", (unsigned)sorts,
-			(unsigned)overlapped);
-		check("no instance buffer was rewritten while a queued draw might read it", overlapped == 0);
+		xsdk_log_write("splat: %u sorts, %u of them over a buffer a queued draw might read, %u for a camera already "
+					   "sorted for",
+			(unsigned)sorts.sorts, (unsigned)sorts.overlapped, (unsigned)sorts.repeated);
+		check("no instance buffer was rewritten while a queued draw might read it", sorts.overlapped == 0);
+		check("no sort ran for a camera already sorted for, as a still camera would cause", sorts.repeated == 0);
 	}
 	if (timed)
 		perf_close(&perf);

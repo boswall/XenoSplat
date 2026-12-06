@@ -124,7 +124,7 @@ none while the camera is still, as the order only changes once it turns (`viewer
 
 Each check is seen to fail once, from a build broken on purpose in its own folder. `VIEWER_BREAK` names the break
 (`viewer/CMakeLists.txt` lists them and what each should fail: `focal`, `heading`, `quaternion`, `dilation`, `start`,
-`pitch`, `roll`, `sort`, `fence`; a list such as `"start;pitch"` breaks several at once):
+`pitch`, `roll`, `sort`, `follow`, `still`, `fence`; a list such as `"start;pitch"` breaks several at once):
 
 ```sh
 cmake -S viewer -B viewer/build-dilation -G Ninja -DCMAKE_TOOLCHAIN_FILE=$(realpath ../xsdk)/cmake/xsdk.cmake \

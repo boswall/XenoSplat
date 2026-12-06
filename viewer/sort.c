@@ -17,9 +17,11 @@ enum {
 	KEY_BITS = 16,
 	RADIX_BITS = 8,
 	RADIX = 1 << RADIX_BITS,
-	// A Draw record as AltiVec moves it: two 16-byte vectors.
+	// A Draw record as AltiVec moves it, 16 bytes a vector.
 	RECORD_VECTORS = DRAW_RECORD_BYTES / 16,
 };
+
+_Static_assert(DRAW_RECORD_BYTES % 16 == 0, "a Draw record is whole vectors");
 
 // The camera turns this far, radians, before the order is sorted again: about 0.1 degrees. Splats whose order a smaller
 // turn swaps lie at nearly one depth, where either order looks the same.
@@ -27,9 +29,43 @@ static const float turn_threshold = 1.75e-3f;
 
 typedef __vector unsigned int Quad;
 
+static float dot3(const float a[3], const float b[3])
+{
+	return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
 static uint32_t load_fence(const Sorter *sorter, uint32_t buffer)
 {
 	return __atomic_load_n(&sorter->fences[buffer], __ATOMIC_ACQUIRE);
+}
+
+// Waits on a semaphore; false, logged, if sem_wait fails other than by an interruption.
+static bool wait_semaphore(sem_t *semaphore, const char *which)
+{
+	while (sem_wait(semaphore) != 0) {
+		if (errno != EINTR) {
+			xsdk_log_write("splat: sem_wait on the sort's %s failed: errno %d: 0x%08X", which, errno,
+				(unsigned)STATUS_UNSUCCESSFUL);
+			return false;
+		}
+	}
+	return true;
+}
+
+static bool post_semaphore(sem_t *semaphore, const char *which)
+{
+	if (sem_post(semaphore) == 0)
+		return true;
+	xsdk_log_write(
+		"splat: sem_post on the sort's %s failed: errno %d: 0x%08X", which, errno, (unsigned)STATUS_UNSUCCESSFUL);
+	return false;
+}
+
+static void destroy_semaphore(sem_t *semaphore, const char *which)
+{
+	if (sem_destroy(semaphore) != 0)
+		xsdk_log_write("splat: sem_destroy on the sort's %s failed: errno %d: 0x%08X", which, errno,
+			(unsigned)STATUS_UNSUCCESSFUL);
 }
 
 // Each Splat's depth along forward, and its 16-bit key, farthest first: 0 for the farthest, 65535 for the nearest, so
@@ -43,8 +79,7 @@ static void make_keys(Sorter *sorter)
 	for (uint32_t s = 0; s < count; s++) {
 		float position[3];
 		memcpy(position, sorter->records + s * DRAW_RECORD_WORDS + DRAW_POSITION_OFFSET / 4, sizeof position);
-		const float depth =
-			sorter->forward[0] * position[0] + sorter->forward[1] * position[1] + sorter->forward[2] * position[2];
+		const float depth = dot3(sorter->forward, position);
 		sorter->depths[s] = depth;
 		nearest = fminf(nearest, depth);
 		farthest = fmaxf(farthest, depth);
@@ -92,18 +127,17 @@ static void sort_keys(Sorter *sorter)
 	_Static_assert(KEY_BITS / RADIX_BITS % 2 == 0, "the passes end in sorter->order");
 }
 
-// The records in sorted order into the target buffer, a vector store at a time to 16-byte aligned GPU memory, which
-// write-combined memory takes (xsdk docs/PITFALLS.md); then a barrier, so the stores have landed before done is posted.
+// The records in sorted order into the buffer being filled, a vector store at a time to 16-byte aligned GPU memory,
+// which write-combined memory takes (xsdk docs/PITFALLS.md); then a barrier, so the stores have landed before done is
+// posted.
 static void copy_records(Sorter *sorter)
 {
 	const Quad *const in = (const Quad *)sorter->records;
-	Quad *const out = (Quad *)(uintptr_t)sorter->buffers[sorter->target];
+	Quad *const out = (Quad *)(uintptr_t)sorter->buffers[sorter->filling];
 	for (uint32_t i = 0; i < sorter->count; i++) {
 		const Quad *const record = in + sorter->order[i] * RECORD_VECTORS;
-		const Quad first = vec_ld(0, record);
-		const Quad second = vec_ld(16, record);
-		vec_st(first, 0, out + i * RECORD_VECTORS);
-		vec_st(second, 16, out + i * RECORD_VECTORS);
+		for (uint32_t v = 0; v < RECORD_VECTORS; v++)
+			vec_st(vec_ld(0, record + v), 0, out + i * RECORD_VECTORS + v);
 	}
 	__sync_synchronize();
 }
@@ -111,8 +145,10 @@ static void copy_records(Sorter *sorter)
 static void sort_job(Sorter *sorter)
 {
 	// The buffer's last draw must be done before the worker writes it, and nothing may draw from it until it's done.
-	const uint32_t fence = load_fence(sorter, sorter->target);
-	const bool drawing = fence && !xsdk_gpu_fence_done(fence);
+	// xsdk_gpu_fence_done only reads the word the GPU writes each fence's number to, which is why it's safe in the
+	// graphics interrupt callback (xsdk gpu.h) and here, off the drawing thread; the worker makes no other GPU call.
+	const uint32_t fence = load_fence(sorter, sorter->filling);
+	const bool still_drawn = fence && !xsdk_gpu_fence_done(fence);
 	uint64_t start_us = 0;
 	uint64_t sorted_us = 0;
 	uint64_t copied_us = 0;
@@ -122,26 +158,19 @@ static void sort_job(Sorter *sorter)
 	perf_now_us(&sorted_us);
 	copy_records(sorter);
 	perf_now_us(&copied_us);
-	if (drawing || load_fence(sorter, sorter->target) != fence)
+	if (still_drawn || load_fence(sorter, sorter->filling) != fence)
 		sorter->overlapped++;
-	sorter->times = (SortTimes){ .sort_us = sorted_us - start_us, .copy_us = copied_us - sorted_us };
+	sorter->result = (SortTaken){ .taken = true, .sort_us = sorted_us - start_us, .copy_us = copied_us - sorted_us };
 }
 
-static void wait_semaphore(sem_t *semaphore)
-{
-	while (sem_wait(semaphore) != 0 && errno == EINTR) {
-	}
-}
-
+// The worker: a sort for each request, until quit or a semaphore fails.
 static uint32_t worker(void *context)
 {
 	Sorter *const sorter = context;
-	for (;;) {
-		wait_semaphore(&sorter->request);
-		if (sorter->quit)
-			break;
+	while (wait_semaphore(&sorter->request, "request") && !sorter->quit) {
 		sort_job(sorter);
-		sem_post(&sorter->done);
+		if (!post_semaphore(&sorter->done, "done"))
+			break;
 	}
 	return 0;
 }
@@ -151,7 +180,7 @@ NTSTATUS sorter_open(Sorter *sorter, const uint32_t *records, uint32_t count, vo
 	memset(sorter, 0, sizeof *sorter);
 	sorter->records = records;
 	sorter->count = count;
-	sorter->current = -1;
+	sorter->drawing = -1;
 	for (uint32_t b = 0; b < SORT_BUFFERS; b++)
 		sorter->buffers[b] = buffers[b];
 	// At least one of each, so that an empty Scene's scratch isn't NULL.
@@ -165,16 +194,14 @@ NTSTATUS sorter_open(Sorter *sorter, const uint32_t *records, uint32_t count, vo
 			(unsigned)STATUS_NO_MEMORY);
 		return STATUS_NO_MEMORY;
 	}
-	if (sem_init(&sorter->request, 0, 0) != 0) {
-		xsdk_log_write("splat: sem_init failed: errno %d: 0x%08X", errno, (unsigned)STATUS_UNSUCCESSFUL);
+	const bool request_made = sem_init(&sorter->request, 0, 0) == 0;
+	if (!request_made || sem_init(&sorter->done, 0, 0) != 0) {
+		xsdk_log_write("splat: sem_init for the sort failed: errno %d: 0x%08X", errno, (unsigned)STATUS_UNSUCCESSFUL);
+		if (request_made)
+			destroy_semaphore(&sorter->request, "request");
 		return STATUS_UNSUCCESSFUL;
 	}
-	if (sem_init(&sorter->done, 0, 0) != 0) {
-		xsdk_log_write("splat: sem_init failed: errno %d: 0x%08X", errno, (unsigned)STATUS_UNSUCCESSFUL);
-		sem_destroy(&sorter->request);
-		return STATUS_UNSUCCESSFUL;
-	}
-	sorter->semaphores = true;
+	sorter->semaphores_made = true;
 	const NTSTATUS status = xsdk_thread_create_on(&sorter->thread, 0, worker, sorter, SORT_HARDWARE_THREAD);
 	if (!NT_SUCCESS(status)) {
 		xsdk_log_write("splat: xsdk_thread_create_on for the sort failed: 0x%08X", (unsigned)status);
@@ -196,28 +223,32 @@ static void forward_of(const Camera *camera, float forward[3])
 		forward[i] = length > 0.0f ? forward[i] / length : 0.0f;
 }
 
-// Takes in the finished sort: its buffer is drawn from now on, once the GPU's caches drop what they held of it.
-static void take(Sorter *sorter, bool *took, SortTimes *finished)
+// Takes in the sort under way once the worker says it's done, waiting for that if wait: its buffer is drawn from now
+// on, once the GPU's caches drop what they held of it. False if it isn't done, or the wait failed (logged).
+static bool take_finished(Sorter *sorter, bool wait, SortTaken *taken)
 {
+	if (wait ? !wait_semaphore(&sorter->done, "done") : sem_trywait(&sorter->done) != 0)
+		return false;
 	sorter->busy = false;
-	sorter->current = (int32_t)sorter->target;
+	sorter->drawing = (int32_t)sorter->filling;
 	sorter->sorts++;
-	*took = true;
-	*finished = sorter->times;
-	xsdk_gpu_invalidate(xsdk_gpu_address(sorter->buffers[sorter->target]), sorter->count * DRAW_RECORD_BYTES);
+	*taken = sorter->result;
+	xsdk_gpu_invalidate(xsdk_gpu_address(sorter->buffers[sorter->filling]), sorter->count * DRAW_RECORD_BYTES);
+	return true;
 }
 
-// Asks the worker to sort for forward into the buffer not drawn from, once the GPU has finished its last draw from it:
-// waiting for that if wait, else leaving the ask for a later frame. Returns whether it asked.
-static bool ask(Sorter *sorter, const float forward[3], bool wait)
+// Asks the worker to sort along forward into the buffer not drawn from, once the GPU has finished its last draw from it:
+// waiting for that if wait, else leaving the ask for a later frame. Counts an ask for the axis the last ask was for,
+// which a still camera would cause. Returns whether it asked.
+static bool ask_for_sort(Sorter *sorter, const float forward[3], bool wait)
 {
 #ifdef VIEWER_BREAK_FENCE
 	// Broken on purpose: one buffer, rewritten while the drawing thread goes on drawing from it.
 	(void)wait;
-	const uint32_t target = sorter->current < 0 ? 0 : (uint32_t)sorter->current;
+	const uint32_t filling = sorter->drawing < 0 ? 0 : (uint32_t)sorter->drawing;
 #else
-	const uint32_t target = sorter->current < 0 ? 0 : 1 - (uint32_t)sorter->current;
-	const uint32_t fence = sorter->fences[target];
+	const uint32_t filling = sorter->drawing < 0 ? 0 : 1 - (uint32_t)sorter->drawing;
+	const uint32_t fence = load_fence(sorter, filling);
 	if (fence && !xsdk_gpu_fence_done(fence)) {
 		if (!wait)
 			return false;
@@ -228,69 +259,89 @@ static bool ask(Sorter *sorter, const float forward[3], bool wait)
 		}
 	}
 #endif
+	if (sorter->asked && memcmp(forward, sorter->asked_forward, sizeof sorter->asked_forward) == 0)
+		sorter->repeated++;
 	memcpy(sorter->forward, forward, sizeof sorter->forward);
 	memcpy(sorter->asked_forward, forward, sizeof sorter->asked_forward);
-	sorter->target = target;
+	sorter->filling = filling;
 	sorter->asked = true;
+	if (!post_semaphore(&sorter->request, "request"))
+		return false;
 	sorter->busy = true;
-	sem_post(&sorter->request);
 	return true;
 }
 
-int32_t sorter_frame(Sorter *sorter, const Camera *camera, bool exact, bool *took, SortTimes *finished)
+// Whether the camera's forward axis calls for a sort: none asked for yet, or turned past the threshold since the last
+// ask, or, with exact, any different from it.
+static bool wants_sort(const Sorter *sorter, const float forward[3], bool exact)
 {
-	*took = false;
+	if (!sorter->asked)
+		return true;
+#if defined(VIEWER_BREAK_FOLLOW)
+	// Broken on purpose: the first order, whatever the camera does after it.
+	(void)forward;
+	(void)exact;
+	return false;
+#elif defined(VIEWER_BREAK_STILL)
+	// Broken on purpose: a sort every frame, the camera still or not.
+	(void)forward;
+	(void)exact;
+	return true;
+#else
+	if (exact)
+		return memcmp(forward, sorter->asked_forward, sizeof sorter->asked_forward) != 0;
+	return dot3(forward, sorter->asked_forward) < cosf(turn_threshold);
+#endif
+}
+
+int32_t sorter_frame(Sorter *sorter, const Camera *camera, bool exact, SortTaken *taken)
+{
+	*taken = (SortTaken){ 0 };
 	if (!sorter->thread)
 		return -1;
-	if (sorter->busy && sem_trywait(&sorter->done) == 0)
-		take(sorter, took, finished);
+	if (sorter->busy)
+		take_finished(sorter, false, taken);
 	float forward[3];
 	forward_of(camera, forward);
-	const float along = sorter->asked_forward[0] * forward[0] + sorter->asked_forward[1] * forward[1] +
-		sorter->asked_forward[2] * forward[2];
-	const bool same = sorter->asked && memcmp(forward, sorter->asked_forward, sizeof forward) == 0;
-	const bool turned = !sorter->asked || along < cosf(turn_threshold);
-	// With exact, the order must be this camera's: sort for it unless the last ask was for it.
-	if (!sorter->busy && (turned || (exact && !same)))
-		ask(sorter, forward, exact || sorter->current < 0);
-	// Nothing to draw yet, or a check that needs this camera's order: wait for the sort under way.
-	if (sorter->busy && (sorter->current < 0 || exact)) {
-		wait_semaphore(&sorter->done);
-		take(sorter, took, finished);
-		// A sort that began before this camera's ask was for another forward axis; sort again, for this one.
-		if (exact && memcmp(forward, sorter->asked_forward, sizeof forward) != 0 && ask(sorter, forward, true)) {
-			wait_semaphore(&sorter->done);
-			take(sorter, took, finished);
-		}
-	}
-	if (sorter->current < 0)
+	if (!sorter->busy && wants_sort(sorter, forward, exact))
+		ask_for_sort(sorter, forward, exact || sorter->drawing < 0);
+	// Nothing to draw yet, or a check that needs this camera's order: wait for the sort under way. One that began before
+	// this camera's ask was along another axis, so it's followed by one along this camera's.
+	if (sorter->busy && (sorter->drawing < 0 || exact) && take_finished(sorter, true, taken) && exact &&
+		wants_sort(sorter, forward, true) && ask_for_sort(sorter, forward, true))
+		take_finished(sorter, true, taken);
+	if (sorter->drawing < 0)
 		xsdk_log_write("splat: no sorted order to draw");
-	return sorter->current;
+	return sorter->drawing;
 }
 
 void sorter_drawn(Sorter *sorter, uint32_t fence)
 {
-	if (sorter->current >= 0)
-		__atomic_store_n(&sorter->fences[sorter->current], fence, __ATOMIC_RELEASE);
+	if (sorter->drawing >= 0)
+		__atomic_store_n(&sorter->fences[sorter->drawing], fence, __ATOMIC_RELEASE);
 }
 
-void sorter_close(Sorter *sorter, uint32_t *sorts, uint32_t *overlapped)
+SortCounts sorter_close(Sorter *sorter)
 {
 	if (sorter->thread) {
+		SortTaken ignored;
 		if (sorter->busy)
-			wait_semaphore(&sorter->done);
+			take_finished(sorter, true, &ignored);
 		sorter->quit = true;
-		sem_post(&sorter->request);
-		const NTSTATUS status = NtWaitForSingleObjectEx(sorter->thread, USER_MODE, 0, NULL);
+		if (post_semaphore(&sorter->request, "request")) {
+			const NTSTATUS status = NtWaitForSingleObjectEx(sorter->thread, USER_MODE, 0, NULL);
+			if (!NT_SUCCESS(status))
+				xsdk_log_write("splat: NtWaitForSingleObjectEx on the sort's thread failed: 0x%08X", (unsigned)status);
+		}
+		const NTSTATUS status = NtClose(sorter->thread);
 		if (!NT_SUCCESS(status))
-			xsdk_log_write("splat: NtWaitForSingleObjectEx on the sort's thread failed: 0x%08X", (unsigned)status);
-		NtClose(sorter->thread);
+			xsdk_log_write("splat: NtClose of the sort's thread failed: 0x%08X", (unsigned)status);
 		sorter->thread = 0;
 	}
-	if (sorter->semaphores) {
-		sem_destroy(&sorter->request);
-		sem_destroy(&sorter->done);
-		sorter->semaphores = false;
+	if (sorter->semaphores_made) {
+		destroy_semaphore(&sorter->request, "request");
+		destroy_semaphore(&sorter->done, "done");
+		sorter->semaphores_made = false;
 	}
 	free(sorter->depths);
 	free(sorter->keys);
@@ -300,6 +351,5 @@ void sorter_close(Sorter *sorter, uint32_t *sorts, uint32_t *overlapped)
 	sorter->keys = NULL;
 	sorter->order = NULL;
 	sorter->spare = NULL;
-	*sorts = sorter->sorts;
-	*overlapped = sorter->overlapped;
+	return (SortCounts){ .sorts = sorter->sorts, .overlapped = sorter->overlapped, .repeated = sorter->repeated };
 }
