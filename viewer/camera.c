@@ -2,6 +2,14 @@
 
 #include <math.h>
 
+// px², added to both diagonal entries of each Splat's 2D covariance (converter/FORMAT.md, "Drawing rules").
+#ifdef VIEWER_BREAK_DILATION
+// Broken on purpose: no dilation, so a Splat thinner than a pixel stays too thin to colour the pixels beside it.
+static const float dilation = 0.0f;
+#else
+static const float dilation = 0.3f;
+#endif
+
 static void cross(const float a[3], const float b[3], float out[3])
 {
 	out[0] = a[1] * b[2] - a[2] * b[1];
@@ -48,7 +56,7 @@ bool camera_constants(const Camera *camera, float constants[CAMERA_CONSTANT_GROU
 	float up[3];
 	cross(right, forward, up);
 	float focal = (float)camera->height / 2.0f / tanf(camera->fov_y * 3.14159265f / 360.0f);
-#ifdef VIEWER_BREAK
+#ifdef VIEWER_BREAK_FOCAL
 	// Broken on purpose: the projection a quarter too wide, so the Splat lands bigger than the Reference render.
 	focal *= 1.25f;
 #endif
@@ -61,7 +69,7 @@ bool camera_constants(const Camera *camera, float constants[CAMERA_CONSTANT_GROU
 	constants[15] = 0.0f;
 	constants[16] = camera->near;
 	constants[17] = camera->far;
-	constants[18] = 0.0f;
+	constants[18] = dilation;
 	constants[19] = 0.0f;
 	return true;
 }

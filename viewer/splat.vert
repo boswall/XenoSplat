@@ -22,11 +22,10 @@ layout(push_constant) uniform Camera {
 	vec4 forward;
 	// x the focal length in pixels, y the frame's width, z its height, w unused.
 	vec4 frame;
-	// x near, y far, in metres of view depth; zw unused.
+	// x near, y far, in metres of view depth; z the dilation, 0.3 px²; w unused.
 	vec4 clip;
 } camera;
 
-const float DILATION = 0.3;
 const float CUTOFF = 3.0;
 
 void main()
@@ -59,9 +58,10 @@ void main()
 	// T = J V R S, a row at a time; the 2D covariance is T T^T, dilated.
 	vec3 t0 = vec3(dot(j0, c0), dot(j0, c1), dot(j0, c2)) * a_scale.xyz;
 	vec3 t1 = vec3(dot(j1, c0), dot(j1, c1), dot(j1, c2)) * a_scale.xyz;
-	float a = dot(t0, t0) + DILATION;
+	float dilation = camera.clip.z;
+	float a = dot(t0, t0) + dilation;
 	float b = dot(t0, t1);
-	float c = dot(t1, t1) + DILATION;
+	float c = dot(t1, t1) + dilation;
 
 	// Eigenvalues, largest first, and the major axis: of (b, l1 - a) and (l1 - c, b), both eigenvectors of l1, the
 	// longer; where both vanish (a round Splat) every direction is one, so x is taken.
@@ -69,7 +69,7 @@ void main()
 	float half_diff = 0.5 * (a - c);
 	float radius = sqrt(half_diff * half_diff + b * b);
 	float l1 = mid + radius;
-	float l2 = max(mid - radius, DILATION);
+	float l2 = max(mid - radius, dilation);
 	vec2 e1 = vec2(b, l1 - a);
 	vec2 e2 = vec2(l1 - c, b);
 	vec2 e = dot(e1, e1) > dot(e2, e2) ? e1 : e2;

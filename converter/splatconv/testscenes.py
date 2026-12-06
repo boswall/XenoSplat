@@ -27,7 +27,63 @@ def one_splat() -> Scene:
     )
 
 
-TEST_SCENES = {"one_splat": one_splat}
+def grid() -> Scene:
+    """28 round Splats in 7 columns and 4 rows across the frame, each its own colour, seen from 2 m along +Z: checks
+    that Splats project to the right places all over the screen."""
+    columns, rows, step = 7, 4, 0.6
+    column, row = np.meshgrid(np.arange(columns), np.arange(rows))
+    column, row = column.ravel(), row.ravel()
+    n = len(column)
+    red, green = (column + 1) / columns, (row + 1) / rows
+    return Scene(
+        positions=np.stack([(column - (columns - 1) / 2) * step, (row - (rows - 1) / 2) * step, np.zeros(n)], axis=1),
+        scales=np.full((n, 3), 0.05),
+        rotations=np.tile([1.0, 0.0, 0.0, 0.0], (n, 1)),
+        colours=np.stack([red, green, 1.0 - 0.5 * red], axis=1),
+        opacities=np.full(n, 0.9),
+        start_position=np.array([0.0, 0.0, 2.0]),
+        start_target=np.array([0.0, 0.0, 0.0]),
+        background=np.array([0.0, 0.0, 0.0]),
+    )
+
+
+def _about(axis, degrees: float) -> np.ndarray:
+    """The unit quaternion (w, x, y, z) turning by degrees about axis."""
+    axis = np.asarray(axis, np.float64) / np.linalg.norm(axis)
+    half = np.radians(degrees) / 2
+    return np.concatenate([[np.cos(half)], np.sin(half) * axis])
+
+
+def stretched() -> Scene:
+    """Stretched Splats at several orientations, seen from 2 m along +Z: checks covariance and rotation.
+
+    The top row lies flat in the plane z = 0, each turned about Z by its own angle. The bottom row is tilted out of the
+    plane about Y, X and a slanted axis, then ends with a Splat thinner than a pixel across (0.16 px), which only the
+    0.3 px² dilation widens enough to colour the pixels beside its centre."""
+    flat_angles = [0.0, 30.0, 60.0, 90.0, 135.0]
+    tilted = [_about([0, 1, 0], 60.0), _about([1, 0, 0], 45.0), _about([1, 1, 1], 50.0)]
+    n_flat = len(flat_angles)
+    positions = [[-1.6 + 0.8 * k, 0.5, 0.0] for k in range(n_flat)]
+    positions += [[-1.2 + 0.8 * k, -0.5, 0.0] for k in range(len(tilted) + 1)]
+    scales = [[0.12, 0.025, 0.0005]] * n_flat + [[0.12, 0.025, 0.025]] * len(tilted) + [[0.15, 0.0005, 0.0005]]
+    rotations = [_about([0, 0, 1], a) for a in flat_angles] + tilted + [_about([0, 0, 1], 20.0)]
+    n = len(positions)
+    hue = np.arange(n) / n
+    colours = np.stack([0.5 + 0.5 * np.cos(2 * np.pi * hue), 0.5 + 0.5 * np.cos(2 * np.pi * (hue - 1 / 3)),
+                        0.5 + 0.5 * np.cos(2 * np.pi * (hue - 2 / 3))], axis=1)
+    return Scene(
+        positions=np.array(positions),
+        scales=np.array(scales),
+        rotations=np.array(rotations),
+        colours=colours,
+        opacities=np.full(n, 0.9),
+        start_position=np.array([0.0, 0.0, 2.0]),
+        start_target=np.array([0.0, 0.0, 0.0]),
+        background=np.array([0.0, 0.0, 0.0]),
+    )
+
+
+TEST_SCENES = {"one_splat": one_splat, "grid": grid, "stretched": stretched}
 
 # Broken Scene files, each the one-Splat Scene file damaged in one way, so that the title's load failures can be run.
 BROKEN_SCENE_FILES = {

@@ -4,7 +4,7 @@
 
 **Blocked by:** 04
 
-**Status:** open
+**Status:** claimed
 
 - [ ] Both Test scenes pass on the console
 - [ ] The stretched scene was seen to fail with the quaternion's components deliberately swapped

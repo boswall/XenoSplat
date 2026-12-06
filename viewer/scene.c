@@ -156,6 +156,12 @@ void scene_draw_record(const Scene *scene, uint32_t index, uint32_t words[DRAW_R
 	}
 	float q[4];
 	decode_rotation(splat + SPLAT_ROTATION, q);
+#ifdef VIEWER_BREAK_QUATERNION
+	// Broken on purpose: w and x swapped, so every turned Splat lies along the wrong axis.
+	const float w = q[0];
+	q[0] = q[1];
+	q[1] = w;
+#endif
 	// In each 32-bit word, a format's first component lies in the low bits, the next above it (xsdk
 	// tests/test_vertex.c, encode; docs/HARDWARE.md, "Vertex input, milestone 17").
 	words[0] = float_bits(position[0]);

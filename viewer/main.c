@@ -342,8 +342,8 @@ static void draw_error_screen(const char *lines, bool text)
 {
 	xsdk_gpu_set_target(FRAME_WIDTH, FRAME_HEIGHT);
 	if (text) {
-#ifdef VIEWER_BREAK
-		// Broken: the heading in the background's colour, which the error screen's check should see as no text.
+#ifdef VIEWER_BREAK_HEADING
+		// Broken on purpose: the heading in the background's colour, which the error screen's check should see as no text.
 		xsdk_text_draw(ERROR_LEFT, ERROR_HEADING_TOP, ERROR_HEADING_SCALE, ERROR_BACKGROUND_ARGB, error_heading);
 #else
 		xsdk_text_draw(ERROR_LEFT, ERROR_HEADING_TOP, ERROR_HEADING_SCALE, ERROR_TEXT_ARGB, error_heading);

@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 
 from splatconv.cli import main
+from splatconv.pixels_file import read_expected_pixels
 from splatconv.scene_file import CHUNK, HEADER, SPLAT, SceneFileError, read_scene_file
 
 
@@ -50,7 +51,9 @@ def test_test_scenes_are_the_same_bytes_every_run(tmp_path):
 
     names = sorted(p.name for p in (tmp_path / "a").iterdir())
     assert names == sorted(p.name for p in (tmp_path / "b").iterdir())
-    assert "one_splat.ply" in names and "one_splat.xsplat" in names
+    for scene in ("one_splat", "grid", "stretched"):
+        for suffix in (".ply", ".xsplat", ".pixels"):
+            assert scene + suffix in names
     for name in names:
         assert (tmp_path / "a" / name).read_bytes() == (tmp_path / "b" / name).read_bytes(), name
 
@@ -95,3 +98,86 @@ def test_broken_sizes_claims_more_splats_than_the_file_holds(tmp_path):
     assert broken[8:12] == bytes.fromhex("00000002")  # splat_count 2, still one Chunk of 8192
     with pytest.raises(SceneFileError, match=f"{len(good)} bytes, the header says {len(good) + SPLAT.itemsize}"):
         read_scene_file(path)
+
+
+# The grid Test scene from its Start camera, worked by hand: 7 columns at x = -1.8 to 1.8 m and 4 rows at y = -0.9 to
+# 0.9 m, every 0.6 m, on the plane z = 0, seen from 2 m along +Z. The focal length is 360 / tan 30° = 623.54 px, so a
+# point (x, y, 0) lands at (640 + 311.77 x, 360 - 311.77 y). Each Splat is round, 0.05 m across each axis (15.6 px),
+# with opacity 0.9 over black, so its centre pixel, under half a pixel from the centre, holds 0.9 of its colour.
+GRID_HALF_FOCAL = 360 / np.tan(np.radians(30)) / 2
+
+
+def test_grid_test_scene_puts_each_splat_where_the_projection_says(tmp_path):
+    main(["testscenes", "-o", str(tmp_path)])
+    scene = read_scene_file(tmp_path / "grid.xsplat")
+    expected = {(p.x, p.y): p.rgb for p in read_expected_pixels(tmp_path / "grid.pixels").pixels}
+
+    assert len(scene) == 28
+    for row in range(4):
+        for column in range(7):
+            x, y = -1.8 + 0.6 * column, -0.9 + 0.6 * row
+            pixel = (round(640 + GRID_HALF_FOCAL * x), round(360 - GRID_HALF_FOCAL * y))
+            colour = scene.colours[7 * row + column]
+            assert pixel in expected, (row, column)
+            np.testing.assert_allclose(expected[pixel], 0.9 * 255 * colour, atol=2, err_msg=str((row, column)))
+    # The colours differ from each other, so that a Splat drawn in another's place fails.
+    assert len({tuple(c) for c in np.round(scene.colours * 255)}) == 28
+
+
+def _flat_splat_colour(scene, i, pixel):
+    """By hand: the colour Splat i alone gives pixel (x, y) over black, for a Splat lying flat in the plane z = 0 and
+    turned only about Z, seen from 2 m along +Z. Its depth adds nothing to the ellipse there, so the 2D covariance is
+    the scales times GRID_HALF_FOCAL, turned by the Splat's angle (screen y grows down), plus 0.3 px² across both axes.
+    Uses the values as stored."""
+    w, z = scene.rotations[i, 0], scene.rotations[i, 3]
+    angle = 2 * np.arctan2(z, w)
+    centre = np.array([640 + GRID_HALF_FOCAL * scene.positions[i, 0], 360 - GRID_HALF_FOCAL * scene.positions[i, 1]])
+    major = np.array([np.cos(angle), -np.sin(angle)])
+    minor = np.array([np.sin(angle), np.cos(angle)])
+    sigmas = np.sqrt((GRID_HALF_FOCAL * scene.scales[i, :2]) ** 2 + 0.3)
+    offset = np.asarray(pixel, float) - centre
+    a, b = offset @ major / sigmas[0], offset @ minor / sigmas[1]
+    if abs(a) > 3 or abs(b) > 3:
+        return np.zeros(3)
+    return 255 * scene.colours[i] * scene.opacities[i] * np.exp(-(a * a + b * b) / 2)
+
+
+def test_stretched_test_scene_draws_each_flat_splat_along_its_angle(tmp_path):
+    main(["testscenes", "-o", str(tmp_path)])
+    scene = read_scene_file(tmp_path / "stretched.xsplat")
+    pixels = read_expected_pixels(tmp_path / "stretched.pixels").pixels
+
+    # Flat Splats turned only about Z, the rest tilted out of the plane.
+    flat = [i for i in range(len(scene))
+            if abs(scene.rotations[i, 1]) < 1e-9 and abs(scene.rotations[i, 2]) < 1e-9 and scene.scales[i, 2] < 0.001]
+    assert len(flat) >= 5 and len(scene) - len(flat) >= 3
+    angles = {round(float(np.degrees(2 * np.arctan2(scene.rotations[i, 3], scene.rotations[i, 0])))) % 180
+              for i in flat}
+    assert len(angles) >= 5, angles
+    checked = 0
+    for p in pixels:
+        near = [i for i in flat if np.any(_flat_splat_colour(scene, i, (p.x, p.y)))]
+        if len(near) == 1:
+            np.testing.assert_allclose(p.rgb, _flat_splat_colour(scene, near[0], (p.x, p.y)), atol=2,
+                                       err_msg=str((p.x, p.y)))
+            checked += 1
+    assert checked >= 3 * len(flat)
+
+
+def test_stretched_test_scene_has_a_splat_only_the_dilation_makes_visible_off_its_centre(tmp_path):
+    main(["testscenes", "-o", str(tmp_path)])
+    scene = read_scene_file(tmp_path / "stretched.xsplat")
+    pixels = read_expected_pixels(tmp_path / "stretched.pixels").pixels
+
+    # Undilated, a minor axis under 0.17 px reaches its 3 sigma cutoff within half a pixel of the centre, so a pixel
+    # further out along it would keep the background. Dilated, its sigma is about 0.57 px, and such a pixel takes colour.
+    thin = [i for i in range(len(scene)) if GRID_HALF_FOCAL * scene.scales[i, 1] < 0.17]
+    assert len(thin) == 1
+    i = thin[0]
+    centre = np.array([640 + GRID_HALF_FOCAL * scene.positions[i, 0], 360 - GRID_HALF_FOCAL * scene.positions[i, 1]])
+    angle = 2 * np.arctan2(scene.rotations[i, 3], scene.rotations[i, 0])
+    minor = np.array([np.sin(angle), np.cos(angle)])
+    undilated_reach = 3 * GRID_HALF_FOCAL * scene.scales[i, 1]
+    across = [p for p in pixels if abs((np.array([p.x, p.y]) - centre) @ minor) > undilated_reach + 0.1]
+    lit = [p for p in across if np.linalg.norm(np.array([p.x, p.y]) - centre) < 2 and max(p.rgb) > 4 * 3]
+    assert lit, across
