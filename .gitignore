@@ -6,6 +6,8 @@ __pycache__/
 .venv/
 assets/**/*.ply
 assets/**/*.xsplat
+assets/**/*.splat
+assets/sources/
 !assets/test/**
 *.egg-info/
 build-*/
