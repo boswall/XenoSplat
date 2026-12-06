@@ -100,3 +100,4 @@
   scenes' bytes are unchanged. Not done: rejecting NaN or infinite values in a Source, which no real Source has shown.
   For the ticket's author: dropping Splats too faint to draw wasn't asked for. It is lossless (such a Splat's opacity is
   stored as 0, and no pixel can show it) and `convert` reports the count; Footwear_02 loses 1,120 of 1,000,000.
+- 2026-12-06, decided by the ticket's author: keep dropping Splats too faint to draw.
