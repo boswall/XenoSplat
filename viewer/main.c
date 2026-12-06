@@ -18,6 +18,7 @@
 #include "build_info.h"
 #include "camera.h"
 #include "files.h"
+#include "perf.h"
 #include "pixels.h"
 #include "scene.h"
 #include "splat_experiment_shaders.h"
@@ -370,10 +371,10 @@ static void draw(const Launch *launch, const XsdkShader *vertex, const XsdkShade
 	}
 }
 
-// Draws the Scene, or the error screen if it can't be drawn, until Back, with the build's label once text is open.
-// Returns whether frame 1 was drawn and, in a check run or on the error screen, checked.
+// Draws the Scene, or the error screen if it can't be drawn, until Back, with the build's label once text is open, and
+// timed if perf isn't NULL. Returns whether frame 1 was drawn and, in a check run or on the error screen, checked.
 static bool draw_until_back(const Launch *launch, const XsdkShader *vertex, const XsdkShader *pixel,
-	const XsdkBlendState *blend, bool text)
+	const XsdkBlendState *blend, bool text, Perf *perf)
 {
 	static char lines[ERROR_BYTES + ERROR_BYTES / ERROR_COLUMNS + 1];
 	wrap(launch->error, ERROR_COLUMNS, lines, sizeof lines);
@@ -390,6 +391,8 @@ static bool draw_until_back(const Launch *launch, const XsdkShader *vertex, cons
 			xsdk_log_write("splat: xsdk_present_begin failed: 0x%08X", (unsigned)status);
 			return checked;
 		}
+		if (perf)
+			perf_frame_start(perf, frame);
 		if (launch->error[0])
 			draw_error_screen(lines, text);
 		else
@@ -400,6 +403,8 @@ static bool draw_until_back(const Launch *launch, const XsdkShader *vertex, cons
 		// Copies the frame into the front buffer, then clears eDRAM to the background for the next one.
 		xsdk_gpu_resolve(address, FRAME_WIDTH, FRAME_HEIGHT,
 			launch->error[0] ? ERROR_BACKGROUND_ARGB : launch->background_argb);
+		if (perf)
+			perf_frame_end(perf, frame);
 		// Frame 0's background is whatever eDRAM held, so the checks look at frame 1.
 		if (frame == 1 && launch->error[0])
 			checked = check_error_screen(address);
@@ -460,6 +465,14 @@ int main(void)
 	const bool text = NT_SUCCESS(status);
 	if (!text)
 		xsdk_log_write("splat: xsdk_text_open failed: 0x%08X", (unsigned)status);
+	// Free flight is timed; a check run or the error screen isn't.
+	static Perf perf;
+	bool timed = false;
+	if (drawable && !launch.checking) {
+		timed = NT_SUCCESS(perf_open(&perf, launch.splat_count));
+		if (timed)
+			xsdk_log_write("splat: free flight, a perf: line every %u s", (unsigned)PERF_PERIOD_S);
+	}
 	uint32_t width = 0;
 	uint32_t height = 0;
 	status = xsdk_present_open(XSDK_DISPLAY_720P, BUFFERS, SWAP_INTERVAL, &width, &height);
@@ -470,7 +483,7 @@ int main(void)
 	}
 	bool checked = false;
 	if (width == FRAME_WIDTH && height == FRAME_HEIGHT)
-		checked = draw_until_back(&launch, &vertex, &pixel, &blend, text);
+		checked = draw_until_back(&launch, &vertex, &pixel, &blend, text, timed ? &perf : NULL);
 	else
 		xsdk_log_write("splat: the display gave %ux%u, not %ux%u", (unsigned)width, (unsigned)height,
 			(unsigned)FRAME_WIDTH, (unsigned)FRAME_HEIGHT);
@@ -478,6 +491,8 @@ int main(void)
 	if ((launch.checking || !drawable) && !checked)
 		check("a frame was drawn and checked", false);
 	xsdk_present_close();
+	if (timed)
+		perf_close(&perf);
 	if (text)
 		xsdk_text_close();
 	if (launch.memory)

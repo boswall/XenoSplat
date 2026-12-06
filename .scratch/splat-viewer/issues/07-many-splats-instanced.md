@@ -4,7 +4,7 @@
 
 **Blocked by:** 04
 
-**Status:** open
+**Status:** claimed
 
 - [ ] The earlier Test scenes still pass their check runs through the instanced path
 - [ ] A Test scene with more than 10,922 Splats (more than one piece) passes a check run

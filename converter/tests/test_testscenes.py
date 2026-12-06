@@ -192,3 +192,29 @@ def test_stretched_test_scene_has_a_splat_only_the_dilation_makes_visible_off_it
     across = [p for p in pixels if abs((np.array([p.x, p.y]) - centre) @ minor) > undilated_reach + 0.1]
     lit = [p for p in across if np.linalg.norm(np.array([p.x, p.y]) - centre) < 2 and max(p.rgb) > 3 * TOLERANCE]
     assert lit, across
+
+
+# Past one piece of an instanced draw: 65,535 vertices hold 10,922 quads of 6.
+INSTANCES_PER_PIECE = 65535 // 6
+
+
+def test_many_test_scene_needs_more_than_one_piece_and_checks_splats_from_the_second(tmp_path):
+    main(["testscenes", "-o", str(tmp_path)])
+    scene = read_scene_file(tmp_path / "many.xsplat")
+    pixels = read_expected_pixels(tmp_path / "many.pixels").pixels
+
+    assert len(scene) > INSTANCES_PER_PIECE and len(scene) >= 10_000
+    assert (tmp_path / "many.xsplat").read_bytes()[12:16] != bytes.fromhex("00000001")  # more than one Chunk
+    assert np.all(scene.positions[:, 2] == 0)  # one depth, so file order is draw order until the sort
+    # Each Splat's centre pixel, where the hand-worked projection puts it, holds its colour at opacity 0.9 times the
+    # Gaussian over the pixel's offset from the centre, the round sigma dilated: the Splats are far enough apart that
+    # their neighbours add next to nothing there.
+    centres = {tuple(np.round(_screen(scene, i)).astype(int)): i for i in range(len(scene))}
+    checked = [(p, centres[(p.x, p.y)]) for p in pixels if (p.x, p.y) in centres]
+    for p, i in checked:
+        variance = (PIXELS_PER_METRE_AT_2M * scene.scales[i, 0]) ** 2 + 0.3
+        offset = np.array([p.x, p.y]) - _screen(scene, i)
+        alpha = 0.9 * np.exp(-(offset @ offset) / (2 * variance))
+        np.testing.assert_allclose(p.rgb, alpha * 255 * scene.colours[i], atol=2, err_msg=str((p.x, p.y, i)))
+    assert len(checked) >= 20
+    assert any(i >= INSTANCES_PER_PIECE for _, i in checked)

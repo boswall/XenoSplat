@@ -25,7 +25,7 @@ add_custom_target(build_info
 		"${CMAKE_CURRENT_SOURCE_DIR}/build_info.cmake"
 	BYPRODUCTS "${build_info}"
 	VERBATIM)
-add_executable(${title} main.c camera.c files.c pixels.c scene.c "${build_info}")
+add_executable(${title} main.c camera.c files.c perf.c pixels.c scene.c "${build_info}")
 add_dependencies(${title} build_info)
 target_include_directories(${title} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 set_target_properties(${title} PROPERTIES C_STANDARD 17 C_EXTENSIONS ON)

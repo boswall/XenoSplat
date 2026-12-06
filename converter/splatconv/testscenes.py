@@ -87,7 +87,26 @@ def stretched() -> Scene:
     )
 
 
-TEST_SCENES = {"one_splat": one_splat, "grid": grid, "stretched": stretched}
+def many() -> Scene:
+    """12,288 small round Splats in 128 columns and 96 rows filling the frame, seen from 2 m along +Z: more than one
+    piece of an instanced draw (10,922 quads) and more than one Chunk, and the 10k Splats a frame is timed with. All lie
+    on z = 0, so drawn in the file's order they are already back to front, as the Reference renderer keeps equal
+    depths."""
+    columns, rows = 128, 96
+    column, row = np.meshgrid(np.arange(columns), np.arange(rows))
+    column, row = column.ravel(), row.ravel()
+    n = len(column)
+    return Scene(
+        positions=np.stack([(column - (columns - 1) / 2) * 0.03, (row - (rows - 1) / 2) * 0.022, np.zeros(n)], axis=1),
+        scales=np.full((n, 3), 0.006),
+        rotations=np.tile([1.0, 0.0, 0.0, 0.0], (n, 1)),
+        colours=np.stack([column / (columns - 1), row / (rows - 1), (7 * column + 13 * row) % 16 / 15], axis=1),
+        opacities=np.full(n, 0.9),
+        **_from_2m(),
+    )
+
+
+TEST_SCENES = {"one_splat": one_splat, "grid": grid, "stretched": stretched, "many": many}
 
 # Broken Scene files, each the one-Splat Scene file damaged in one way, so that the title's load failures can be run.
 BROKEN_SCENE_FILES = {
