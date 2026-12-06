@@ -122,7 +122,7 @@ perf: 12288 Splats, 300 frames in 5.00 s, frame 16.67 ms mean 16.70 ms max, GPU 
 ## Broken builds
 
 Each check is seen to fail once, from a build broken on purpose in its own folder. `VIEWER_BREAK` names the break
-(`viewer/CMakeLists.txt` lists them: `focal`, `heading`, `quaternion`, `dilation`):
+(`viewer/CMakeLists.txt` lists them: `focal`, `heading`, `quaternion`, `dilation`, `flight`):
 
 ```sh
 cmake -S viewer -B viewer/build-dilation -G Ninja -DCMAKE_TOOLCHAIN_FILE=$(realpath ../xsdk)/cmake/xsdk.cmake \

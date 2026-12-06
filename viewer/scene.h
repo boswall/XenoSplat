@@ -31,6 +31,9 @@ typedef struct {
 	float start_target[3];
 	// R, G and B in display space.
 	uint8_t background[3];
+	// The smallest and largest x, y and z of any Splat's position.
+	float bounds_min[3];
+	float bounds_max[3];
 	// The file's bytes, which the Scene reads its Splats from and doesn't own.
 	const uint8_t *data;
 	uint32_t chunk_count;
@@ -39,6 +42,10 @@ typedef struct {
 
 // Checks a Scene file's magic, version and sizes. False with the reason why for a file that doesn't match.
 bool scene_parse(const uint8_t *data, uint32_t bytes, Scene *scene, char reason[SCENE_REASON_BYTES]);
+
+// How far the Scene reaches from its Start camera, metres: the bounds' diagonal plus the Start camera's distance from
+// their centre, at least a millimetre. Free flight's planes and speed scale with it.
+float scene_reach(const Scene *scene);
 
 // Splat index's Draw record, as the words GPU memory takes, each a big-endian 32-bit store.
 void scene_draw_record(const Scene *scene, uint32_t index, uint32_t words[DRAW_RECORD_WORDS]);

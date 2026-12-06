@@ -16,6 +16,8 @@ enum {
 	HEADER_START_POSITION = 24,
 	HEADER_START_TARGET = 36,
 	HEADER_BACKGROUND = 48,
+	HEADER_BOUNDS_MIN = 52,
+	HEADER_BOUNDS_MAX = 64,
 	CHUNK_BOX_MIN = 0,
 	CHUNK_BOX_MAX = 12,
 	CHUNK_FIRST_SPLAT = 24,
@@ -90,8 +92,24 @@ bool scene_parse(const uint8_t *data, uint32_t bytes, Scene *scene, char reason[
 		scene->start_position[i] = f32_at(data, HEADER_START_POSITION + 4 * (size_t)i);
 		scene->start_target[i] = f32_at(data, HEADER_START_TARGET + 4 * (size_t)i);
 		scene->background[i] = data[HEADER_BACKGROUND + i];
+		scene->bounds_min[i] = f32_at(data, HEADER_BOUNDS_MIN + 4 * (size_t)i);
+		scene->bounds_max[i] = f32_at(data, HEADER_BOUNDS_MAX + 4 * (size_t)i);
 	}
 	return true;
+}
+
+float scene_reach(const Scene *scene)
+{
+	float diagonal = 0.0f;
+	float distance = 0.0f;
+	for (int i = 0; i < 3; i++) {
+		const float extent = scene->bounds_max[i] - scene->bounds_min[i];
+		const float away = scene->start_position[i] - 0.5f * (scene->bounds_min[i] + scene->bounds_max[i]);
+		diagonal += extent * extent;
+		distance += away * away;
+	}
+	const float reach = sqrtf(diagonal) + sqrtf(distance);
+	return reach > 1e-3f ? reach : 1e-3f;
 }
 
 static uint32_t float_bits(float value)

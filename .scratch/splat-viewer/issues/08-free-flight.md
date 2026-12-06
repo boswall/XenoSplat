@@ -4,7 +4,7 @@
 
 **Blocked by:** 04
 
-**Status:** open
+**Status:** claimed
 
 - [ ] The user flies a Test scene on the console and each control does what it says
 - [ ] Start returns exactly to the Start camera: a check run's pixels match after flying away and pressing Start

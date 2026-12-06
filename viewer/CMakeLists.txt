@@ -9,8 +9,10 @@ project(splat C)
 #   heading     the error screen's heading drawn in its background's colour (its check fails)
 #   quaternion  each rotation's w and x swapped (stretched fails)
 #   dilation    no 0.3 px² added to the 2D covariance (stretched's thin Splat fails)
-set(VIEWER_BREAK "" CACHE STRING "Break the viewer on purpose: focal, heading, quaternion or dilation; empty for none")
-set(breaks focal heading quaternion dilation)
+#   flight      Start lands a degree off, pitch isn't clamped, and up leans 5 degrees (each flight check fails)
+set(VIEWER_BREAK "" CACHE STRING
+	"Break the viewer on purpose: focal, heading, quaternion, dilation or flight; empty for none")
+set(breaks focal heading quaternion dilation flight)
 set_property(CACHE VIEWER_BREAK PROPERTY STRINGS "" ${breaks})
 if(VIEWER_BREAK AND NOT VIEWER_BREAK IN_LIST breaks)
 	message(FATAL_ERROR "VIEWER_BREAK=${VIEWER_BREAK}: expected one of ${breaks}, or empty")
@@ -25,7 +27,7 @@ add_custom_target(build_info
 		"${CMAKE_CURRENT_SOURCE_DIR}/build_info.cmake"
 	BYPRODUCTS "${build_info}"
 	VERBATIM)
-add_executable(${title} main.c camera.c files.c perf.c pixels.c scene.c "${build_info}")
+add_executable(${title} main.c camera.c files.c flight.c perf.c pixels.c scene.c "${build_info}")
 add_dependencies(${title} build_info)
 target_include_directories(${title} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 set_target_properties(${title} PROPERTIES C_STANDARD 17 C_EXTENSIONS ON)

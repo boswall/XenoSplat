@@ -12,12 +12,15 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "build_info.h"
 #include "camera.h"
 #include "files.h"
+#include "flight.h"
 #include "perf.h"
 #include "pixels.h"
 #include "scene.h"
@@ -76,10 +79,18 @@ static const NTSTATUS file_corrupt_status = (NTSTATUS)0xC0000102;
 static const char error_heading[] = "The Scene can't be shown";
 static const char error_back[] = "Press Back to quit.";
 
-// Until ticket 08 works them out from the Scene's bounds: the Reference renderer's defaults (converter/FORMAT.md).
-static const float default_fov_y = 60.0f;
-static const float default_near = 0.01f;
-static const float default_far = 1000.0f;
+// Free flight's field of view, degrees vertical, as the Reference renderer's (converter/FORMAT.md). Its near and far
+// planes and its speed come from the Scene's size (scene_reach).
+static const float fov_y = 60.0f;
+// Near is this share of the Scene's reach and far this many times it; at full stick the flight crosses the reach in
+// this many seconds.
+static const float near_share = 1e-4f;
+static const float far_multiple = 4.0f;
+static const float crossing_seconds = 8.0f;
+// A frame's time step is capped, so that a stall doesn't throw the camera far.
+static const float max_step_s = 0.1f;
+// The camera's right axis may lean this far from level before it counts as a roll (float rounding is far below it).
+static const float max_level_error = 1e-5f;
 
 // The vertex shader's inputs (splat.vert). Each element goes to the input whose location has its usage: 0 POSITION,
 // 1 COLOR, 2 TEXCOORD, 3 TEXCOORD1, 4 TEXCOORD2 (xenos-toolchain/docs/xsc.md, "Interface conventions"). The corner is
@@ -119,10 +130,11 @@ typedef struct {
 	uint8_t *pixels_data;
 	ExpectedPixels expected;
 	bool checking;
+	// The camera the launch opens at: the Start camera, or a check run's.
 	Camera camera;
+	// Free flight's speed at full stick, metres a second.
+	float speed;
 	uint32_t background_argb;
-	// The camera as splat.vert's constants take it.
-	float constants[CAMERA_CONSTANT_GROUPS * 4];
 	// The corners, then the Draw records, in one block of GPU memory.
 	volatile uint32_t *memory;
 	uint32_t splat_count;
@@ -131,7 +143,7 @@ typedef struct {
 } Launch;
 
 // The checks, below main.
-static bool check_frame(const Launch *launch, uint32_t address);
+static bool check_frame(const Launch *launch, uint32_t address, const char *when);
 static bool check_error_screen(uint32_t address);
 static void check(const char *name, bool passed);
 static int finish(int status);
@@ -301,13 +313,18 @@ static bool prepare(Launch *launch)
 	const Scene *const scene = &launch->scene;
 	launch->background_argb =
 		0xFF000000u | (uint32_t)scene->background[0] << 16 | (uint32_t)scene->background[1] << 8 | scene->background[2];
+	const float reach = scene_reach(scene);
+	launch->speed = reach / crossing_seconds;
 	if (!launch->checking) {
-		launch->camera = (Camera){ .fov_y = default_fov_y, .near = default_near, .far = default_far,
+		launch->camera = (Camera){ .fov_y = fov_y, .near = reach * near_share, .far = reach * far_multiple,
 			.width = FRAME_WIDTH, .height = FRAME_HEIGHT };
 		memcpy(launch->camera.eye, scene->start_position, sizeof launch->camera.eye);
 		memcpy(launch->camera.target, scene->start_target, sizeof launch->camera.target);
+		xsdk_log_write("splat: free flight from the Start camera: planes %.4f to %.1f m, %.2f m/s",
+			(double)launch->camera.near, (double)launch->camera.far, (double)launch->speed);
 	}
-	if (!camera_constants(&launch->camera, launch->constants))
+	float constants[CAMERA_CONSTANT_GROUPS * 4];
+	if (!camera_constants(&launch->camera, constants))
 		return load_failed(launch, "the camera can be drawn from", "it looks straight up or down, or at its own eye",
 			STATUS_INVALID_PARAMETER);
 	return upload(launch);
@@ -344,7 +361,8 @@ static void draw_error_screen(const char *lines, bool text)
 	xsdk_gpu_set_target(FRAME_WIDTH, FRAME_HEIGHT);
 	if (text) {
 #ifdef VIEWER_BREAK_HEADING
-		// Broken on purpose: the heading in the background's colour, which the error screen's check should see as no text.
+		// Broken on purpose: the heading in the background's colour, which the error screen's check should see as no
+		// text.
 		xsdk_text_draw(ERROR_LEFT, ERROR_HEADING_TOP, ERROR_HEADING_SCALE, ERROR_BACKGROUND_ARGB, error_heading);
 #else
 		xsdk_text_draw(ERROR_LEFT, ERROR_HEADING_TOP, ERROR_HEADING_SCALE, ERROR_TEXT_ARGB, error_heading);
@@ -354,7 +372,8 @@ static void draw_error_screen(const char *lines, bool text)
 	}
 }
 
-static void draw(const Launch *launch, const XsdkShader *vertex, const XsdkShader *pixel, const XsdkBlendState *blend)
+static void draw(const Launch *launch, const float *constants, const XsdkShader *vertex, const XsdkShader *pixel,
+	const XsdkBlendState *blend)
 {
 	// The target and the resolve both undo blending and the shaders, so they are set again each frame.
 	xsdk_gpu_set_target(FRAME_WIDTH, FRAME_HEIGHT);
@@ -362,7 +381,7 @@ static void draw(const Launch *launch, const XsdkShader *vertex, const XsdkShade
 		xsdk_gpu_set_shaders(vertex, pixel);
 		xsdk_built_shader_set_literals(&splat_vert);
 		xsdk_built_shader_set_literals(&splat_frag);
-		xsdk_gpu_set_vertex_constants(SPLAT_VERT_PUSH, launch->constants, SPLAT_VERT_PUSH_REGISTERS);
+		xsdk_gpu_set_vertex_constants(SPLAT_VERT_PUSH, constants, SPLAT_VERT_PUSH_REGISTERS);
 		xsdk_gpu_set_blend(blend);
 		const uint32_t base = xsdk_gpu_address(launch->memory);
 		xsdk_gpu_set_vertices(0, base, CORNERS_BYTES);
@@ -371,8 +390,30 @@ static void draw(const Launch *launch, const XsdkShader *vertex, const XsdkShade
 	}
 }
 
-// Draws the Scene, or the error screen if it can't be drawn, until Back, with the build's label once text is open, and
-// timed if perf isn't NULL. Returns whether frame 1 was drawn and, in a check run or on the error screen, checked.
+// Seconds since the last call, at most max_step_s; 0 the first time.
+static float frame_step(uint64_t *last_us)
+{
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	const uint64_t now_us = (uint64_t)now.tv_sec * 1000000 + (uint64_t)now.tv_nsec / 1000;
+	const float step = *last_us ? (float)(now_us - *last_us) / 1e6f : 0.0f;
+	*last_us = now_us;
+	return step < max_step_s ? step : max_step_s;
+}
+
+// The flight's checks, once Back ends it: pitch never reached straight up or down, and the camera never rolled.
+static void check_flight(const Flight *flight, float most_lean)
+{
+	const float degrees = 180.0f / 3.14159265f;
+	xsdk_log_write("splat: the flight's pitch reached %.2f degrees, its clamp %.0f; the right axis leaned %.2e at most",
+		(double)(flight->pitch_reached * degrees), (double)flight_pitch_limit_degrees, (double)most_lean);
+	check("the flight's pitch stayed short of straight up and down", flight->pitch_reached * degrees < 90.0f);
+	check("the camera never rolled", most_lean <= max_level_error);
+}
+
+// Draws the Scene from the flight's camera, or the error screen if it can't be drawn, until Back, with the build's
+// label once text is open, and timed if perf isn't NULL. A check run checks frame 1, and again each frame Start returns
+// to its camera. Returns whether frame 1 was drawn and, in a check run or on the error screen, checked.
 static bool draw_until_back(const Launch *launch, const XsdkShader *vertex, const XsdkShader *pixel,
 	const XsdkBlendState *blend, bool text, Perf *perf)
 {
@@ -380,38 +421,64 @@ static bool draw_until_back(const Launch *launch, const XsdkShader *vertex, cons
 	wrap(launch->error, ERROR_COLUMNS, lines, sizeof lines);
 	char label[LABEL_BYTES];
 	snprintf(label, sizeof label, "splat experiment %s, built %s", build_commit, build_time);
+	static Flight flight;
+	flight_begin(&flight, &launch->camera, launch->speed);
+	float constants[CAMERA_CONSTANT_GROUPS * 4];
+	camera_constants(&launch->camera, constants);
+	float most_lean = 0.0f;
+	uint64_t last_us = 0;
 	bool checked = false;
 	for (uint32_t frame = 0;; frame++) {
 		INPUT_STATE input = { 0 };
-		if (XamInputGetState(0, 0, &input) == ERROR_SUCCESS && input.gamepad.buttons & INPUT_GAMEPAD_BACK)
-			return checked;
+		const bool pad = XamInputGetState(0, 0, &input) == ERROR_SUCCESS;
+		if (pad && input.gamepad.buttons & INPUT_GAMEPAD_BACK)
+			break;
+		const float flown = flight.flown;
+		const float turned = flight.turned;
+		const float step = frame_step(&last_us);
+		const bool returned = pad && !launch->error[0] && flight_update(&flight, &input.gamepad, step);
+		if (returned)
+			xsdk_log_write("splat: Start, after flying %.3f m and turning %.1f degrees", (double)flown,
+				(double)(turned * 180.0f / 3.14159265f));
+		Camera camera;
+		flight_camera(&flight, &camera);
+		// Pitch stops short of straight up and down, so the camera can always be drawn from; if it couldn't, the last
+		// constants stay.
+		if (camera_constants(&camera, constants) && fabsf(constants[1]) > most_lean)
+			most_lean = fabsf(constants[1]);
 		uint32_t address;
 		const NTSTATUS status = xsdk_present_begin(&address, BEGIN_TIMEOUT_MS);
 		if (!NT_SUCCESS(status)) {
 			xsdk_log_write("splat: xsdk_present_begin failed: 0x%08X", (unsigned)status);
-			return checked;
+			break;
 		}
 		if (perf)
 			perf_frame_start(perf, frame);
 		if (launch->error[0])
 			draw_error_screen(lines, text);
 		else
-			draw(launch, vertex, pixel, blend);
-		// Not on the frames the checks look at, so that it never covers a pixel they read.
-		if (text && frame >= LABEL_FIRST_FRAME)
+			draw(launch, constants, vertex, pixel, blend);
+		// Frame 0's background is whatever eDRAM held, so the checks look at frame 1 and later.
+		const bool check_now = frame >= 1 && launch->checking && (frame == 1 || returned);
+		// Not on a frame the checks look at, so that it never covers a pixel they read.
+		if (text && frame >= LABEL_FIRST_FRAME && !check_now)
 			xsdk_text_draw(LABEL_LEFT, LABEL_TOP, 1, LABEL_ARGB, label);
 		// Copies the frame into the front buffer, then clears eDRAM to the background for the next one.
 		xsdk_gpu_resolve(address, FRAME_WIDTH, FRAME_HEIGHT,
 			launch->error[0] ? ERROR_BACKGROUND_ARGB : launch->background_argb);
 		if (perf)
 			perf_frame_end(perf, frame);
-		// Frame 0's background is whatever eDRAM held, so the checks look at frame 1.
 		if (frame == 1 && launch->error[0])
 			checked = check_error_screen(address);
-		else if (frame == 1 && launch->checking)
-			checked = check_frame(launch, address);
+		else if (check_now && frame == 1)
+			checked = check_frame(launch, address, "");
+		else if (check_now)
+			check_frame(launch, address, "after Start, ");
 		xsdk_present_end();
 	}
+	if (!launch->error[0])
+		check_flight(&flight, most_lean);
+	return checked;
 }
 
 int main(void)
@@ -586,8 +653,9 @@ static bool within_tolerance(uint32_t actual, uint32_t expected, uint32_t tolera
 	return true;
 }
 
-// Checks each expected pixel of a frame the GPU has been asked to resolve to address. Returns whether it could look.
-static bool check_frame(const Launch *launch, uint32_t address)
+// Checks each expected pixel of a frame the GPU has been asked to resolve to address, each check's name led by when.
+// Returns whether it could look.
+static bool check_frame(const Launch *launch, uint32_t address, const char *when)
 {
 	XsdkTexture frame;
 	if (!open_frame(address, &frame))
@@ -602,8 +670,8 @@ static bool check_frame(const Launch *launch, uint32_t address)
 		if (!passed)
 			xsdk_log_write("splat: pixel (%u, %u) held %06X, expected %06X within %u", (unsigned)expected.x,
 				(unsigned)expected.y, (unsigned)actual, (unsigned)expected.rgb, (unsigned)pixels->tolerance);
-		char name[FILES_NAME_BYTES + 48];
-		snprintf(name, sizeof name, "%s: pixel (%u, %u) is %06X", launch->name, (unsigned)expected.x,
+		char name[FILES_NAME_BYTES + 64];
+		snprintf(name, sizeof name, "%s%s: pixel (%u, %u) is %06X", when, launch->name, (unsigned)expected.x,
 			(unsigned)expected.y, (unsigned)expected.rgb);
 		check(name, passed);
 	}
