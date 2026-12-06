@@ -73,6 +73,9 @@ Then ask the user, saying exactly what to launch and what to do:
 
 > Launch `Hdd1/splat/splat.xex` from Aurora's file browser. Wait for the frame, then press Back to end it.
 
+Name the hard disk's folder each time: the USB stick may still hold an older copy of the title, and a launch of that
+one leaves no new log on `Hdd1` and nothing on the listener.
+
 Say anything else the run needs as well, such as "fly around for 10 seconds" or "leave it for the benchmark's 30
 seconds".
 
