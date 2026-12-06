@@ -59,19 +59,20 @@
   | colour and opacity u8          | 72.1 / 66.2 / 66.9 | 69.7 / 64.2 / 64.0 | 71.2 / 63.6 / 67.3 | 70.7 / 66.2 / 71.7 | 71.2 / 64.9 / 64.4 |
   | whole format, no floor         | 67.8 / 60.7 / 62.8 | 55.2 / 48.4 / 50.6 | 67.5 / 59.8 / 63.1 | 65.3 / 60.0 / 65.2 | 64.0 / 56.7 / 58.3 |
   | **whole format (version 1)**   | 67.8 / 60.7 / 62.8 | 66.9 / 61.0 / 61.8 | 67.5 / 59.8 / 63.1 | 65.3 / 60.0 / 65.2 | 64.6 / 56.7 / 58.9 |
-  | whole format, 32-bit rotation  | 69.4 / 63.2 / 65.0 | 55.3 / 48.5 / 50.7 | 70.4 / 62.6 / 66.3 | 65.7 / 60.6 / 66.4 | 66.6 / 60.0 / 60.4 |
+  | version 1, 32-bit rotation     | 69.4 / 63.3 / 65.0 | 67.8 / 62.0 / 62.5 | 70.4 / 62.6 / 66.3 | 65.7 / 60.6 / 66.4 | 68.6 / 60.6 / 62.0 |
+  | version 1, rotation 4 × s8     | 68.6 / 61.9 / 63.8 | 67.3 / 61.4 / 62.2 | 69.2 / 61.7 / 65.2 | 65.6 / 60.4 / 65.6 | 66.3 / 58.2 / 60.4 |
 
 - 2026-12-06, decided (in `converter/FORMAT.md`, now frozen): the 16-byte Splat stays as it was: position 3 × u16 in
   the Chunk's box, scale 3 × u8 log over the Chunk's range, rotation 24-bit smallest-three (7 bits a component),
-  colour and opacity 4 × u8. The 32-bit rotation gains 1–3 dB for 4 more bytes (20 a Splat); 4 × s8 about 2 dB for one
-  more (17, off the 16-byte grid). New: **scales under 0.1 mm are stored as 0.1 mm**. Trained scales reach e^−41 m
+  colour and opacity 4 × u8. In version 1's place, the 32-bit rotation gains 0.4–3.9 dB for 4 more bytes (20 a Splat);
+  4 × s8 0.3–1.9 dB for one more (17, off the 16-byte grid). New: **scales under 0.1 mm are stored as 0.1 mm**. Trained scales reach e^−41 m
   (R2D2), which spread a Chunk's 256 log levels over sizes no pixel shows; the floor takes R2D2's whole format from
   48.4 to 61.0 dB at half distance and changes no other Source by more than 0.6 dB. It also settles 04's comment: no
   stored scale is under the half's smallest normal (6.1e-5), so `to_half` never flushes one. The Test scenes' bytes
   are unchanged (their smallest scale is 0.5 mm), so no viewer change or console run is needed.
 - 2026-12-06, PSNR floor: `test_a_real_source_keeps_the_psnr_floor_through_quantisation` converts
   `assets/test/unicorn_top.ply` (6,000 Splats around the Unicorn's head, CC BY 4.0, credited in
-  `unicorn_top.license.txt`) and needs 60.0 dB at the Start camera; it keeps 60.2. Broken on purpose: positions on 12
+  `unicorn_top.license.txt`) and needs 59.8 dB at the Start camera; it keeps 60.2. Broken on purpose: positions on 12
   bits 59.5, colours on 6 bits 55.1, rotations missing their last bits 49.3 (and the test was seen to fail with the
   last). Dropping the scale floor costs this Source only 0.1 dB (its smallest scale is e^−16), so
   `test_scales_under_a_tenth_of_a_millimetre_are_stored_as_a_tenth_of_a_millimetre` covers the floor instead.
@@ -91,3 +92,11 @@
   Peak memory 3.3 GB (Rat). Footwear, Casual_03_Urban and Rat use `opacity_linear`; Footwear's Reference render from
   its Start camera was looked at and is upright, solid and coloured right. Nothing here has been on the console:
   ticket 14 loads a real 100k Scene there.
+- 2026-12-06, review fixes: the last two rows of the measurements table were re-measured with the scale floor (the
+  first 32-bit row had been measured without it, and 4 × s8 only alone), so both alternatives are compared like for
+  like with version 1. The floor moved from 60.0 to 59.8 dB for margin; 12-bit positions (59.5) still fail it. A
+  Source with neither opacity property is told it lacks "opacity (or opacity_linear)". Quaternion maths moved into
+  `splatconv/quaternion.py` (shared by render, testscenes and convert), and `take`/`bounds` onto `Scene`; the Test
+  scenes' bytes are unchanged. Not done: rejecting NaN or infinite values in a Source, which no real Source has shown.
+  For the ticket's author: dropping Splats too faint to draw wasn't asked for. It is lossless (such a Splat's opacity is
+  stored as 0, and no pixel can show it) and `convert` reports the count; Footwear_02 loses 1,120 of 1,000,000.

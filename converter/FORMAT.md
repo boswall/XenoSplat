@@ -5,9 +5,9 @@ bytes. The file is exactly `80 + 48 × chunk_count + 16 × splat_count` bytes; a
 
 Version 1 is frozen. Its bit widths and the 24-bit rotation were settled against real Sources in
 `.scratch/splat-viewer/issues/10-real-ply-sources.md`: Reference renders before and after quantisation, at three camera
-distances on five Sources, kept 56 dB or more with the whole format. A 32-bit rotation gained 1 to 3 dB for 4 more bytes
-a Splat, and 4 × s8 about 2 dB for 1 more byte (17, off the 16-byte grid); neither was worth it. Any change to a field
-is version 2.
+distances on five Sources, kept 56 dB or more with the whole format. In its place, a 32-bit rotation gained 0.4 to
+3.9 dB for 4 more bytes a Splat, and 4 × s8 0.3 to 1.9 dB for 1 more byte (17, off the 16-byte grid); neither was
+worth it. Any change to a field is version 2.
 
 ## Layout
 

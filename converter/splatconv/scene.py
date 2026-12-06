@@ -1,6 +1,6 @@
 """The in-memory Scene: plain float values, whatever file it came from."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -24,3 +24,12 @@ class Scene:
 
     def __len__(self) -> int:
         return len(self.positions)
+
+    def take(self, rows: np.ndarray) -> "Scene":
+        """The Scene with only the Splats rows picks, in that order."""
+        return replace(self, positions=self.positions[rows], scales=self.scales[rows], rotations=self.rotations[rows],
+                       colours=self.colours[rows], opacities=self.opacities[rows])
+
+    def bounds(self) -> tuple[np.ndarray, np.ndarray]:
+        """The smallest and the largest x, y, z of any Splat's position."""
+        return self.positions.min(axis=0), self.positions.max(axis=0)

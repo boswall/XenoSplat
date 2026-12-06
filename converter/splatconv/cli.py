@@ -50,16 +50,16 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="splatconv", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
 
-    conv = commands.add_parser("convert", help="convert a Source (.ply) into a Scene file (.xsplat)")
-    conv.add_argument("source", help="the Source: a trainer's .ply")
-    conv.add_argument("-o", "--out", required=True, help="the Scene file to write (.xsplat)")
-    conv.add_argument("--up", choices=sorted(UP_TURNS), default=DEFAULT_UP,
+    convert_command = commands.add_parser("convert", help="convert a Source (.ply) into a Scene file (.xsplat)")
+    convert_command.add_argument("source", help="the Source: a trainer's .ply")
+    convert_command.add_argument("-o", "--out", required=True, help="the Scene file to write (.xsplat)")
+    convert_command.add_argument("--up", choices=sorted(UP_TURNS), default=DEFAULT_UP,
                       help=f"the Source's axis that points up (default {DEFAULT_UP}, as trainers write)")
-    conv.add_argument("--rotate", type=_floats(3), default=[0.0, 0.0, 0.0], metavar="X,Y,Z",
+    convert_command.add_argument("--rotate", type=_floats(3), default=[0.0, 0.0, 0.0], metavar="X,Y,Z",
                       help="then turn it this many degrees about X, then Y, then Z")
-    conv.add_argument("--background", type=_colour, default=[0.0, 0.0, 0.0], metavar="R,G,B",
+    convert_command.add_argument("--background", type=_colour, default=[0.0, 0.0, 0.0], metavar="R,G,B",
                       help="the colour behind the Scene, each 0 to 1 in display space (default black)")
-    conv.add_argument("--chunk-size", type=_positive, default=DEFAULT_CHUNK_SIZE,
+    convert_command.add_argument("--chunk-size", type=_positive, default=DEFAULT_CHUNK_SIZE,
                       help=f"Splats in each Chunk (default {DEFAULT_CHUNK_SIZE})")
 
     testscenes = commands.add_parser("testscenes", help="write every Test scene as .ply, .xsplat and .pixels")
@@ -80,7 +80,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             print(convert(args.source, args.out, up=args.up, rotate=args.rotate, background=args.background,
                           chunk_size=args.chunk_size))
-        except (SourceError, OSError) as e:
+        except (SourceError, ValueError, OSError) as e:
             print(f"splatconv: {e}", file=sys.stderr)
             return 1
     elif args.command == "testscenes":

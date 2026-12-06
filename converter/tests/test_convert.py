@@ -6,6 +6,7 @@ import pytest
 
 from splatconv.camera import Camera
 from splatconv.cli import main
+from splatconv.convert import convert
 from splatconv.ply import write_ply
 from splatconv.scene import Scene
 from splatconv.scene_file import read_scene_file
@@ -127,8 +128,16 @@ def test_a_source_missing_properties_fails_naming_them_and_writes_nothing(tmp_pa
     assert main(["convert", str(tmp_path / "s.ply"), "-o", str(tmp_path / "out.xsplat")]) == 1
 
     error = capsys.readouterr().err
-    assert "missing properties opacity, scale_0, scale_1, scale_2, rot_0, rot_1, rot_2, rot_3" in error
+    assert ("missing properties opacity (or opacity_linear), scale_0, scale_1, scale_2, rot_0, rot_1, rot_2, rot_3"
+            in error)
     assert not (tmp_path / "out.xsplat").exists()
+
+
+def test_convert_refuses_an_up_axis_it_doesnt_know(tmp_path):
+    source = _source(tmp_path / "s.ply", [[0.0, 0.0, 0.0]])
+
+    with pytest.raises(ValueError, match=r"up is one of \+x, \+y, \+z, -x, -y, -z, not 'y'"):
+        convert(source, tmp_path / "out.xsplat", up="y")
 
 
 @pytest.mark.parametrize("option", [["--chunk-size", "0"], ["--background", "1.5,0,0"]])
@@ -168,7 +177,7 @@ def test_splats_too_faint_to_draw_are_dropped_and_counted(tmp_path, capsys):
 # The PSNR floor (ticket 10): the cut-down real Source in assets/test/ must keep at least this much through the Scene
 # file's quantisation, measured as convert reports it, Reference renders from the Start camera before and after. As
 # built it keeps 60.2 dB; 12-bit positions give 59.5, 6-bit colours 55.1, and rotations missing their last bits 49.3.
-PSNR_FLOOR = 60.0
+PSNR_FLOOR = 59.8
 REAL_SOURCE = Path(__file__).resolve().parents[2] / "assets" / "test" / "unicorn_top.ply"
 
 

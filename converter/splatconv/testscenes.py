@@ -9,6 +9,7 @@ import numpy as np
 from splatconv.ply import read_ply, write_ply
 from splatconv.camera import Camera
 from splatconv.pixels_file import write_expected_pixels
+from splatconv.quaternion import about
 from splatconv.render import reference_pixels
 from splatconv.scene import Scene
 from splatconv.scene_file import read_scene_file, write_scene_file
@@ -51,13 +52,6 @@ def grid() -> Scene:
     )
 
 
-def _about(axis, degrees: float) -> np.ndarray:
-    """The unit quaternion (w, x, y, z) turning by degrees about axis."""
-    axis = np.asarray(axis, np.float64) / np.linalg.norm(axis)
-    half = np.radians(degrees) / 2
-    return np.concatenate([[np.cos(half)], np.sin(half) * axis])
-
-
 def stretched() -> Scene:
     """Stretched Splats at several orientations, seen from 2 m along +Z: checks covariance and rotation.
 
@@ -67,12 +61,12 @@ def stretched() -> Scene:
     pixel above and below its centre. It is dim, so that a sub-pixel difference between the console and the PC moves
     those steep pixels by less than the tolerance."""
     flat_angles = [0.0, 30.0, 60.0, 90.0, 135.0]
-    tilted = [_about([0, 1, 0], 60.0), _about([1, 0, 0], 45.0), _about([1, 1, 1], 50.0)]
+    tilted = [about([0, 1, 0], 60.0), about([1, 0, 0], 45.0), about([1, 1, 1], 50.0)]
     n_flat = len(flat_angles)
     positions = [[-1.6 + 0.8 * k, 0.5, 0.0] for k in range(n_flat)]
     positions += [[-0.8 + 0.8 * k, -0.5, 0.0] for k in range(len(tilted))] + [[0.0, 0.0, 0.0]]
     scales = [[0.12, 0.025, 0.0005]] * n_flat + [[0.12, 0.025, 0.025]] * len(tilted) + [[0.15, 0.0005, 0.0005]]
-    rotations = [_about([0, 0, 1], a) for a in flat_angles] + tilted + [_about([0, 0, 1], 0.0)]
+    rotations = [about([0, 0, 1], a) for a in flat_angles] + tilted + [about([0, 0, 1], 0.0)]
     n = len(positions)
     hue = np.arange(n) / n
     colours = np.stack([0.5 + 0.5 * np.cos(2 * np.pi * hue), 0.5 + 0.5 * np.cos(2 * np.pi * (hue - 1 / 3)),

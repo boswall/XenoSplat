@@ -7,6 +7,7 @@ import numpy as np
 
 from splatconv.camera import Camera
 from splatconv.pixels_file import ExpectedPixel, ExpectedPixels
+from splatconv.quaternion import matrices
 from splatconv.scene import Scene
 
 TOLERANCE = 4  # out of 255, per channel
@@ -30,16 +31,6 @@ class _Projected:
     sigmas: np.ndarray
 
 
-def _rotation_matrices(q: np.ndarray) -> np.ndarray:
-    """3x3 rotation matrices from unit quaternions (w, x, y, z)."""
-    w, x, y, z = (q / np.linalg.norm(q, axis=1, keepdims=True)).T
-    return np.stack([
-        np.stack([1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)], axis=1),
-        np.stack([2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)], axis=1),
-        np.stack([2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)], axis=1),
-    ], axis=1)
-
-
 def _project(scene: Scene, camera: Camera) -> _Projected:
     basis = camera.basis()
     view = (np.asarray(scene.positions, np.float64) - np.asarray(camera.eye, np.float64)) @ basis.T
@@ -58,7 +49,7 @@ def _project(scene: Scene, camera: Camera) -> _Projected:
                         camera.height / 2.0 - f * view[:, 1] / depth], axis=1)
 
     # 3D covariance R S S^T R^T in view space, then the projection's Jacobian at the centre (screen y grows down).
-    view_rs = basis @ _rotation_matrices(np.asarray(scene.rotations, np.float64)[keep]) \
+    view_rs = basis @ matrices(np.asarray(scene.rotations, np.float64)[keep]) \
         * np.asarray(scene.scales, np.float64)[keep][:, None, :]
     cov3 = view_rs @ np.transpose(view_rs, (0, 2, 1))
     jac = np.zeros((len(keep), 2, 3))

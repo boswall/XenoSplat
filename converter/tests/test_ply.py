@@ -37,7 +37,7 @@ def test_ply_missing_required_properties_names_them(tmp_path):
     names = [n for n in TRAINING if n not in ("opacity", "rot_3")]
     _training_ply(tmp_path / "s.ply", names, [[0.0] * len(names)])
 
-    with pytest.raises(SourceError, match="opacity, rot_3"):
+    with pytest.raises(SourceError, match=r"opacity \(or opacity_linear\), rot_3"):
         read_ply(tmp_path / "s.ply")
 
 

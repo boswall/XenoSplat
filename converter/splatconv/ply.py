@@ -66,7 +66,8 @@ def read_ply(path: Path) -> Scene:
         raise SourceError(f"{path}: no vertex element")
     names = [n for n, _ in props]
     # Some exporters write the opacity already undone, as opacity_linear; either one will do.
-    missing = [n for n in _REQUIRED if n not in names and not (n == "opacity" and "opacity_linear" in names)]
+    missing = [n if n != "opacity" else "opacity (or opacity_linear)" for n in _REQUIRED
+               if n not in names and not (n == "opacity" and "opacity_linear" in names)]
     if missing:
         raise SourceError(f"{path}: missing properties {', '.join(missing)}")
 
