@@ -104,6 +104,38 @@ def test_render_takes_a_camera_other_than_the_start_camera(scenes, tmp_path):
     np.testing.assert_allclose(expected.camera.target, [0.5, 0.25, 0])
 
 
+def _one_splat_at(position, tmp_path):
+    """The one-Splat Test scene's Splat (scale 0.1, colour (255, 128, 64) / 255, opacity 0.8) at position, its Start
+    camera 2 m along +Z looking down -Z."""
+    scene = Scene(
+        positions=np.array([position]), scales=np.full((1, 3), 0.1), rotations=np.array([[1.0, 0, 0, 0]]),
+        colours=np.array([[1.0, 0.5, 0.25]]), opacities=np.array([0.8]),
+        start_position=np.array([0.0, 0.0, 2.0]), start_target=np.zeros(3),
+    )
+    write_scene_file(scene, tmp_path / "placed.xsplat")
+    return tmp_path / "placed.xsplat"
+
+
+def test_a_splat_centred_outside_the_widened_frustum_isnt_drawn_however_far_it_reaches(tmp_path):
+    # 2 cm in front of the eye and 0.5 m to the right: x/d = 25, past 1.3 × 640 / 623.54 = 1.334. Its centre would
+    # project 15,588 px right of the frame's centre, but so close the Jacobian's -f x / d² term makes it 78,000 px
+    # wide (σ² = 0.01 × ((f/d)² + (f x / d²)²) = 6.08e9 px²): the frame's centre is 0.2σ in, alpha 0.784, and without
+    # the cull it would be (200, 100, 50). A camera sweeping past such a Splat would flash the whole frame.
+    expected = _render(_one_splat_at([0.5, 0.0, 1.98], tmp_path), tmp_path / "out.pixels", [(640, 360)])
+
+    assert expected.pixels[0].rgb == (0, 0, 0)
+
+
+def test_a_splat_centred_just_off_the_frames_edge_still_reaches_into_it(tmp_path):
+    # 2 m away with x/d = 1.1 × 640 / 623.54 = 1.12904, inside the 1.3× margin: its centre is at x = 640 + 704.0 =
+    # 1344, 64 px past the right edge. Across, σ² = 0.01 × (f/d)² × (1 + 1.12904²) + 0.3 = 2211.3 px², σ = 47.02 px;
+    # pixel 1279 is 65.0 px left of it, alpha 0.8 exp(-65.0² / (2 × 2211.3)) = 0.30775: (78.48, 39.39, 19.69).
+    x = 2.0 * 1.1 * 640 / (360 / np.tan(np.radians(30)))
+    expected = _render(_one_splat_at([x, 0.0, 0.0], tmp_path), tmp_path / "out.pixels", [(1279, 360)])
+
+    assert expected.pixels[0].rgb == (78, 39, 20)
+
+
 def test_one_splat_expected_pixels_file_is_big_endian_at_the_format_specs_offsets(scenes):
     data = (scenes / "one_splat.pixels").read_bytes()
 

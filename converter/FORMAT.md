@@ -126,12 +126,15 @@ The Reference renderer and the viewer draw by the same rules, so that a pixel ou
   across and down.
 - **Pixel centres sit on whole coordinates**, as on the console (D3D9's convention). A point projects to
   `(width / 2 + f x / d, height / 2 − f y / d)`; row 0 is the top.
-- **Clipping.** A Splat is drawn only if its centre's view depth lies strictly between `near` and `far`. Its whole
-  quad takes the centre's depth, so it is kept or dropped whole.
+- **Clipping.** A Splat is drawn only if its centre's view depth lies strictly between `near` and `far`, and its
+  centre lies inside the frustum widened 1.3 times: `|x/d| ≤ 1.3 × (width / 2) / f` and `|y/d| ≤ 1.3 × (height / 2) / f`.
+  The margin lets a Splat just off the frame reach into it; without the cull, a Splat just past the near plane and far
+  off to the side is blown up by the Jacobian into a quad many frames wide, which floods the frame. Its whole quad
+  takes the centre's depth, so it is kept or dropped whole.
 - **Shape.** The 3D covariance is `R S Sᵀ Rᵀ`, R from the rotation quaternion and S the diagonal of the scales. It goes
   to view space and is projected with the Jacobian at the centre,
-  `J = [[f/d, 0, −f x/d²], [0, −f/d, f y/d²]]` (no clamping of x/d or y/d). Then 0.3 px² is added to both diagonal
-  entries of the 2D covariance (the dilation; opacity isn't compensated for it).
+  `J = [[f/d, 0, −f x/d²], [0, −f/d, f y/d²]]` (x/d and y/d aren't clamped; the cull above bounds them). Then 0.3 px²
+  is added to both diagonal entries of the 2D covariance (the dilation; opacity isn't compensated for it).
 - **Extent.** The quad lies along the 2D covariance's eigenvectors and reaches 3σ along each, σ the square root of
   that axis's eigenvalue: a pixel is covered when its offset is within ±3σ along **both** axes (a rectangle, not an
   ellipse).

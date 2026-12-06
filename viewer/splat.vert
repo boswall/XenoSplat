@@ -27,6 +27,10 @@ layout(push_constant) uniform Camera {
 } camera;
 
 const float CUTOFF = 3.0;
+// How far past the frame's edges, as a multiple of its half-extent, a Splat's centre may lie and still be drawn: far
+// enough for a Splat just off the frame to reach into it, near enough that one far off to the side, which the Jacobian
+// blows up near the eye into a quad many frames wide, isn't.
+const float FRUSTUM_MARGIN = 1.3;
 
 void main()
 {
@@ -34,9 +38,12 @@ void main()
 	float x = dot(camera.right.xyz, a_center) + camera.right.w;
 	float y = dot(camera.up.xyz, a_center) + camera.up.w;
 	float d_raw = dot(camera.forward.xyz, a_center) + camera.forward.w;
-	// A Splat is drawn only if its centre lies strictly between the planes; elsewhere every corner goes off screen,
-	// so the whole quad is clipped. The depth used for the maths stays positive, so both arms of each select are finite.
-	float inside = float(d_raw > camera.clip.x) * float(d_raw < camera.clip.y);
+	// A Splat is drawn only if its centre lies strictly between the planes and inside the frustum widened
+	// FRUSTUM_MARGIN times; elsewhere every corner goes off screen, so the whole quad is clipped. The depth used for
+	// the maths stays positive, so both arms of each select are finite.
+	float inside = float(d_raw > camera.clip.x) * float(d_raw < camera.clip.y)
+		* float(abs(x) * f <= FRUSTUM_MARGIN * 0.5 * camera.frame.y * d_raw)
+		* float(abs(y) * f <= FRUSTUM_MARGIN * 0.5 * camera.frame.z * d_raw);
 	float d = max(d_raw, camera.clip.x);
 	float rd = 1.0 / d;
 

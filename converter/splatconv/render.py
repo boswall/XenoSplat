@@ -13,6 +13,7 @@ TOLERANCE = 4  # out of 255, per channel
 DILATION = 0.3  # px², added to the 2D covariance's diagonal
 CUTOFF = 3.0  # standard deviations along each of the ellipse's axes
 ALPHA_MIN = 1.0 / 255.0
+FRUSTUM_MARGIN = 1.3  # how far past the frame's edges, as a multiple of its half-extent, a Splat's centre may lie
 EDGE_SIGMAS = 2.0  # where an "edge" pixel is chosen, along each of a Splat's axes
 MAX_CHOSEN_SPLATS = 32
 BACKGROUND_INSET = 8  # px in from the frame's edges, where background pixels are looked for
@@ -43,11 +44,16 @@ def _project(scene: Scene, camera: Camera) -> _Projected:
     basis = camera.basis()
     view = (np.asarray(scene.positions, np.float64) - np.asarray(camera.eye, np.float64)) @ basis.T
     depth = view[:, 2]
-    keep = np.nonzero((depth > camera.near) & (depth < camera.far))[0]
+    f = camera.focal()
+    # Centred between the planes and inside the frustum widened FRUSTUM_MARGIN times, so that a Splat just off the
+    # frame still reaches into it while one far off to the side, which the Jacobian blows up near the eye, isn't drawn.
+    with np.errstate(divide="ignore", invalid="ignore"):
+        inside = (np.abs(view[:, 0] / depth) <= FRUSTUM_MARGIN * camera.width / 2.0 / f) \
+            & (np.abs(view[:, 1] / depth) <= FRUSTUM_MARGIN * camera.height / 2.0 / f)
+    keep = np.nonzero((depth > camera.near) & (depth < camera.far) & inside)[0]
     # Back to front by the centre's view depth; equal depths keep the Scene's order.
     keep = keep[np.argsort(-depth[keep], kind="stable")]
     view, depth = view[keep], depth[keep]
-    f = camera.focal()
     centres = np.stack([camera.width / 2.0 + f * view[:, 0] / depth,
                         camera.height / 2.0 - f * view[:, 1] / depth], axis=1)
 
