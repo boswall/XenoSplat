@@ -204,7 +204,8 @@ def test_many_test_scene_needs_more_than_one_piece_and_checks_splats_from_the_se
     pixels = read_expected_pixels(tmp_path / "many.pixels").pixels
 
     assert len(scene) > INSTANCES_PER_PIECE and len(scene) >= 10_000
-    assert (tmp_path / "many.xsplat").read_bytes()[12:16] != bytes.fromhex("00000001")  # more than one Chunk
+    header = np.frombuffer((tmp_path / "many.xsplat").read_bytes(), HEADER, count=1)[0]
+    assert header["chunk_count"] > 1
     assert np.all(scene.positions[:, 2] == 0)  # one depth, so file order is draw order until the sort
     # Each Splat's centre pixel, where the hand-worked projection puts it, holds its colour at opacity 0.9 times the
     # Gaussian over the pixel's offset from the centre, the round sigma dilated: the Splats are far enough apart that

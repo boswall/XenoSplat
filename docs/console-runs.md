@@ -106,6 +106,19 @@ grep -E '^(FAIL:|checks:|bench:|exit:)' "$LOG"
   xsdk can read the log while the title runs, but whether Aurora's FTP server answers during a run hasn't been tried
   yet. Fetch it after the title ends until that's settled.
 
+## Timing runs (free flight)
+
+An expected-pixels file beside the Scene file makes a check run, which isn't timed. To time a Scene, upload it without
+its `.pixels`, or delete that from the console, and leave the title running for at least 20 seconds before Back:
+every 5 seconds it logs a line such as
+
+```
+perf: 12288 Splats, 300 frames in 5.00 s, frame 16.67 ms mean 16.70 ms max, GPU 9.10 ms mean 9.30 ms max over 300 frames, 0 vblanks missed
+```
+
+60 fps held means a mean frame of 16.7 ms and no vblanks missed. The GPU time is the frame's whole span on the GPU
+(`viewer/perf.h`).
+
 ## Broken builds
 
 Each check is seen to fail once, from a build broken on purpose in its own folder. `VIEWER_BREAK` names the break

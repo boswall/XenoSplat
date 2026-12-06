@@ -35,13 +35,22 @@ static uint32_t missed_vblanks(void)
 static void start_period(Perf *perf, uint64_t now)
 {
 	perf->period_start_us = now;
-	perf->frames = 0;
-	perf->frame_total_us = 0;
-	perf->frame_max_us = 0;
-	perf->gpu_frames = 0;
-	perf->gpu_total_ticks = 0;
-	perf->gpu_max_ticks = 0;
+	perf->frame_us = (PerfTally){ 0 };
+	perf->gpu_ticks = (PerfTally){ 0 };
 	perf->missed_at_start = missed_vblanks();
+}
+
+static void tally(PerfTally *tally, uint64_t value)
+{
+	tally->count++;
+	tally->total += value;
+	if (value > tally->max)
+		tally->max = value;
+}
+
+static double mean(const PerfTally *tally)
+{
+	return tally->count ? (double)tally->total / tally->count : 0.0;
 }
 
 NTSTATUS perf_open(Perf *perf, uint32_t splat_count)
@@ -76,22 +85,19 @@ static void collect(Perf *perf, uint32_t slot)
 	volatile const uint32_t *const words = perf->clocks + slot * SLOT_WORDS;
 	const uint64_t start = xsdk_gpu_clock_value(words);
 	const uint64_t end = xsdk_gpu_clock_value(words + CLOCK_STRIDE_WORDS);
-	const uint64_t ticks = end - start;
-	perf->gpu_frames++;
-	perf->gpu_total_ticks += ticks;
-	if (ticks > perf->gpu_max_ticks)
-		perf->gpu_max_ticks = ticks;
+	tally(&perf->gpu_ticks, end - start);
 }
 
 static void log_period(const Perf *perf, uint64_t now)
 {
 	const double seconds = (double)(now - perf->period_start_us) / 1e6;
-	const double frame_mean = perf->frames ? (double)perf->frame_total_us / perf->frames / 1000.0 : 0.0;
-	const double gpu_mean = perf->gpu_frames ? (double)perf->gpu_total_ticks / perf->gpu_frames / gpu_ticks_per_ms : 0.0;
-	xsdk_log_write("perf: %u Splats, %u frames in %.2f s, frame %.2f ms mean %.2f ms max, GPU %.2f ms mean %.2f ms max, "
-				   "%u vblanks missed",
-		(unsigned)perf->splat_count, (unsigned)perf->frames, seconds, frame_mean, (double)perf->frame_max_us / 1000.0,
-		gpu_mean, (double)perf->gpu_max_ticks / gpu_ticks_per_ms, (unsigned)(missed_vblanks() - perf->missed_at_start));
+	// The GPU's frames are those whose clocks came back this period, a few frames behind, fewer if a fence wait failed.
+	xsdk_log_write("perf: %u Splats, %u frames in %.2f s, frame %.2f ms mean %.2f ms max, GPU %.2f ms mean %.2f ms max "
+				   "over %u frames, %u vblanks missed",
+		(unsigned)perf->splat_count, (unsigned)perf->frame_us.count, seconds, mean(&perf->frame_us) / 1000.0,
+		(double)perf->frame_us.max / 1000.0, mean(&perf->gpu_ticks) / gpu_ticks_per_ms,
+		(double)perf->gpu_ticks.max / gpu_ticks_per_ms, (unsigned)perf->gpu_ticks.count,
+		(unsigned)(missed_vblanks() - perf->missed_at_start));
 }
 
 void perf_frame_start(Perf *perf, uint32_t frame)
@@ -100,11 +106,7 @@ void perf_frame_start(Perf *perf, uint32_t frame)
 	if (frame == 0) {
 		start_period(perf, now);
 	} else {
-		const uint64_t taken = now - perf->last_begin_us;
-		perf->frames++;
-		perf->frame_total_us += taken;
-		if (taken > perf->frame_max_us)
-			perf->frame_max_us = taken;
+		tally(&perf->frame_us, now - perf->last_begin_us);
 	}
 	perf->last_begin_us = now;
 	const uint32_t slot = frame % PERF_SLOTS;

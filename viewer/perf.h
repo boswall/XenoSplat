@@ -1,5 +1,10 @@
-// Timing for free flight: a perf: line every PERF_PERIOD_S seconds with the Splat count, the frame time (from one
-// xsdk_present_begin to the next) and the GPU time (the GPU's clock before a frame's draws and after its resolve).
+// Timing for free flight: a perf: line every PERF_PERIOD_S seconds with the Splat count, the frame time and the GPU
+// time.
+//
+// The frame time runs from one xsdk_present_begin to the next, so at 60 fps it sits at 16.7 ms, and the vblanks missed
+// say whether it held. The GPU time runs from the GPU's clock once it has gone idle before a frame's draws to its clock
+// once it has gone idle after the frame's resolve: the frame's whole span on the GPU, label and resolve included, and
+// any gap while it waited for the CPU's commands, not only the time it was busy.
 #ifndef SPLAT_PERF_H
 #define SPLAT_PERF_H
 
@@ -14,6 +19,13 @@ enum {
 	PERF_SLOTS = 4,
 };
 
+// A period's count, total and largest of one measure.
+typedef struct {
+	uint32_t count;
+	uint64_t total;
+	uint64_t max;
+} PerfTally;
+
 typedef struct {
 	uint32_t splat_count;
 	// The GPU's clock copies, a start and an end a slot, and the fence after each slot's end.
@@ -23,12 +35,9 @@ typedef struct {
 	// This period's frames, from its first xsdk_present_begin, in microseconds.
 	uint64_t period_start_us;
 	uint64_t last_begin_us;
-	uint32_t frames;
-	uint64_t frame_total_us;
-	uint64_t frame_max_us;
-	uint32_t gpu_frames;
-	uint64_t gpu_total_ticks;
-	uint64_t gpu_max_ticks;
+	// Frame times in microseconds; GPU times in the GPU's clock ticks, from the frames whose clocks came back.
+	PerfTally frame_us;
+	PerfTally gpu_ticks;
 	uint32_t missed_at_start;
 } Perf;
 

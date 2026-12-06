@@ -100,7 +100,8 @@ def many() -> Scene:
         positions=np.stack([(column - (columns - 1) / 2) * 0.03, (row - (rows - 1) / 2) * 0.022, np.zeros(n)], axis=1),
         scales=np.full((n, 3), 0.006),
         rotations=np.tile([1.0, 0.0, 0.0, 0.0], (n, 1)),
-        colours=np.stack([column / (columns - 1), row / (rows - 1), (7 * column + 13 * row) % 16 / 15], axis=1),
+        # Blue never 0, so that no Splat is black on the black background, where its pixels couldn't fail.
+        colours=np.stack([column / (columns - 1), row / (rows - 1), ((7 * column + 13 * row) % 16 + 1) / 16], axis=1),
         opacities=np.full(n, 0.9),
         **_from_2m(),
     )
