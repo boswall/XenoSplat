@@ -4,7 +4,7 @@
 
 **Blocked by:** 04
 
-**Status:** open
+**Status:** claimed
 
 - [ ] Each broken file logs its own reason on the console and the log reaches `exit:`
 - [ ] The missing-Scene and ambiguous-Scene cases are run on the console

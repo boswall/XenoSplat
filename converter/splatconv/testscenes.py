@@ -29,10 +29,20 @@ def one_splat() -> Scene:
 
 TEST_SCENES = {"one_splat": one_splat}
 
+# Broken Scene files, each the one-Splat Scene file damaged in one way, so that the title's load failures can be run.
+BROKEN_SCENE_FILES = {
+    "broken_magic": lambda good: b"XSPX" + good[4:],
+    "broken_version": lambda good: good[:4] + (2).to_bytes(4, "big") + good[8:],
+    # Cut halfway through the last Splat, as a copy that stopped early would leave it.
+    "broken_truncated": lambda good: good[:-8],
+    # The header counts two Splats, still one Chunk, where the file holds one.
+    "broken_sizes": lambda good: good[:8] + (2).to_bytes(4, "big") + good[12:],
+}
+
 
 def write_test_scenes(out_dir: Path) -> list[Path]:
     """Writes each Test scene as a training .ply, through the .ply reader as a Scene file, and that Scene file's
-    Reference render from its Start camera as an expected-pixels file."""
+    Reference render from its Start camera as an expected-pixels file; then each broken Scene file."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     written = []
@@ -51,4 +61,9 @@ def write_test_scenes(out_dir: Path) -> list[Path]:
         write_expected_pixels(reference_pixels(stored, Camera.start(stored)),
                               pixels_path)
         written += [ply_path, xsplat_path, pixels_path]
+    good = (out_dir / "one_splat.xsplat").read_bytes()
+    for name, damage in BROKEN_SCENE_FILES.items():
+        path = out_dir / f"{name}.xsplat"
+        path.write_bytes(damage(good))
+        written.append(path)
     return written

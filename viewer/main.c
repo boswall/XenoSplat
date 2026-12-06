@@ -4,6 +4,9 @@
 // file's camera and checks its pixels; otherwise it draws from the Start camera. It runs until Back, or until the title
 // is left through the Guide's Xbox Home.
 //
+// A Scene that can't be found, read or drawn logs one FAIL line with the reason and status, and shows a plain error
+// screen saying so until Back; the title checks that screen's pixels as it checks a Scene's.
+//
 // For now the Splats are drawn in the Scene file's order; sorting them back to front is ticket 09's.
 
 #include <stdbool.h>
@@ -23,6 +26,7 @@
 #include "xsdk/present.h"
 #include "xsdk/shader.h"
 #include "xsdk/splash.h"
+#include "xsdk/text.h"
 #include "xsdk/texture.h"
 
 enum {
@@ -42,7 +46,23 @@ enum {
 	RECORDS_OFFSET = 256,
 	SCENE_TXT_BYTES = 1024,
 	MAX_TOLERANCE = 255,
+	// A load failure as its FAIL line names it: what failed, the reason and the status.
+	ERROR_BYTES = FILES_NAME_BYTES + SCENE_REASON_BYTES + 64,
+	// The error screen: a plain background, a heading, the failure, and how to leave. Its text starts at ERROR_LEFT
+	// and the failure's lines wrap within ERROR_COLUMNS cells at scale 1.
+	ERROR_BACKGROUND_ARGB = 0xFF301010,
+	ERROR_TEXT_ARGB = 0xFFFFFFFF,
+	ERROR_LEFT = 64,
+	ERROR_HEADING_TOP = 200,
+	ERROR_HEADING_SCALE = 3,
+	ERROR_DETAIL_TOP = 300,
+	ERROR_COLUMNS = (FRAME_WIDTH - 2 * ERROR_LEFT) / XSDK_TEXT_CELL_WIDTH,
+	ERROR_BACK_TOP = 480,
+	ERROR_BACK_SCALE = 2,
 };
+
+static const char error_heading[] = "The Scene can't be shown";
+static const char error_back[] = "Press Back to quit.";
 
 // Until ticket 08 works them out from the Scene's bounds: the Reference renderer's defaults (converter/FORMAT.md).
 static const float default_fov_y = 60.0f;
@@ -94,24 +114,37 @@ typedef struct {
 	// The corners, then the Draw records, in one block of GPU memory.
 	volatile uint32_t *memory;
 	uint32_t splat_count;
+	// Why the Scene can't be drawn, for the error screen; empty while it can.
+	char error[ERROR_BYTES];
 } Launch;
 
 // The checks, below main.
 static bool check_frame(const Launch *launch, uint32_t address);
+static bool check_error_screen(uint32_t address);
 static void check(const char *name, bool passed);
 static int finish(int status);
 
-// Logs the check that a file loaded, named for the file.
-static bool loaded(const char *file, bool passed)
+// Logs a failure that stops the Scene being drawn as one FAIL line, with its reason and status, and keeps it for the
+// error screen. Returns false, for the caller to return.
+static bool load_failed(Launch *launch, const char *what, const char *reason, NTSTATUS status)
 {
-	char name[FILES_NAME_BYTES + 16];
-	snprintf(name, sizeof name, "%s loaded", file);
-	check(name, passed);
-	return passed;
+	snprintf(launch->error, sizeof launch->error, "%s: %s: 0x%08X", what, reason, (unsigned)status);
+	check(launch->error, false);
+	return false;
+}
+
+// Why files_read returned status, in words; the call that failed has logged its own line.
+static const char *read_failure(NTSTATUS status)
+{
+	if (status == STATUS_OBJECT_NAME_NOT_FOUND)
+		return "it isn't there";
+	if (status == STATUS_INSUFFICIENT_RESOURCES)
+		return "it's larger than the title takes";
+	return "it can't be read";
 }
 
 // The Scene file's name: scene.txt's first line, or else the only .xsplat beside the title.
-static bool find_scene(char name[FILES_NAME_BYTES])
+static bool find_scene(Launch *launch)
 {
 	uint8_t *text;
 	uint32_t bytes;
@@ -125,53 +158,50 @@ static bool find_scene(char name[FILES_NAME_BYTES])
 		const bool relative = length > 0 && length < FILES_NAME_BYTES && text[0] != '/' && text[0] != '\\' &&
 			!memchr(text, ':', length);
 		if (relative) {
-			memcpy(name, text, length);
-			name[length] = '\0';
-			xsdk_log_write("splat: scene.txt names %s", name);
-		} else {
-			xsdk_log_write("splat: scene.txt's first line isn't a relative path under %u bytes",
-				(unsigned)FILES_NAME_BYTES);
+			memcpy(launch->name, text, length);
+			launch->name[length] = '\0';
+			xsdk_log_write("splat: scene.txt names %s", launch->name);
 		}
 		free(text);
-		check("scene.txt names a Scene file", relative);
-		return relative;
-	}
-	if (status != STATUS_OBJECT_NAME_NOT_FOUND) {
-		check("scene.txt read", false);
-		return false;
-	}
-	status = files_find_only(".xsplat", name);
-	if (NT_SUCCESS(status)) {
-		xsdk_log_write("splat: no scene.txt; %s is the only .xsplat", name);
+		if (!relative) {
+			char reason[64];
+			snprintf(reason, sizeof reason, "its first line isn't a relative path under %u bytes",
+				(unsigned)FILES_NAME_BYTES);
+			return load_failed(launch, "scene.txt names a Scene file", reason, STATUS_OBJECT_NAME_INVALID);
+		}
+		check("scene.txt names a Scene file", true);
 		return true;
 	}
-	if (status == STATUS_OBJECT_NAME_NOT_FOUND)
-		xsdk_log_write("splat: no scene.txt and no .xsplat beside the title");
-	else if (status == STATUS_OBJECT_NAME_COLLISION)
-		xsdk_log_write("splat: no scene.txt, and more than one .xsplat beside the title");
-	check("a Scene file was found", false);
-	return false;
+	if (status != STATUS_OBJECT_NAME_NOT_FOUND)
+		return load_failed(launch, "scene.txt read", read_failure(status), status);
+	status = files_find_only(".xsplat", launch->name);
+	if (NT_SUCCESS(status)) {
+		xsdk_log_write("splat: no scene.txt; %s is the only .xsplat", launch->name);
+		return true;
+	}
+	const char *const reason = status == STATUS_OBJECT_NAME_NOT_FOUND ? "no scene.txt and no .xsplat beside the title"
+		: status == STATUS_OBJECT_NAME_COLLISION ? "no scene.txt, and more than one .xsplat beside the title"
+							 : "the title's folder can't be listed";
+	return load_failed(launch, "a Scene file was found", reason, status);
 }
 
 static bool load_scene(Launch *launch)
 {
-	if (!find_scene(launch->name))
+	if (!find_scene(launch))
 		return false;
+	char what[FILES_NAME_BYTES + 16];
+	snprintf(what, sizeof what, "%s loaded", launch->name);
 	uint32_t bytes;
 	const NTSTATUS status = files_read(launch->name, SCENE_MAX_BYTES, &launch->scene_data, &bytes);
-	if (!NT_SUCCESS(status)) {
-		if (status == STATUS_OBJECT_NAME_NOT_FOUND)
-			xsdk_log_write("splat: %s isn't there: 0x%08X", launch->name, (unsigned)status);
-		return loaded(launch->name, false);
-	}
+	if (!NT_SUCCESS(status))
+		return load_failed(launch, what, read_failure(status), status);
 	char reason[SCENE_REASON_BYTES];
-	if (!scene_parse(launch->scene_data, bytes, &launch->scene, reason)) {
-		xsdk_log_write("splat: %s: %s", launch->name, reason);
-		return loaded(launch->name, false);
-	}
+	if (!scene_parse(launch->scene_data, bytes, &launch->scene, reason))
+		return load_failed(launch, what, reason, STATUS_FILE_CORRUPT_ERROR);
 	xsdk_log_write("splat: %s: %u Splats in %u Chunks", launch->name, (unsigned)launch->scene.splat_count,
 		(unsigned)launch->scene.chunk_count);
-	return loaded(launch->name, true);
+	check(what, true);
+	return true;
 }
 
 // The expected-pixels file beside the Scene file makes this a check run, drawn from its camera.
@@ -183,6 +213,8 @@ static bool load_expected_pixels(Launch *launch)
 	if (stem >= sizeof suffix - 1 && strcmp(launch->name + stem - (sizeof suffix - 1), suffix) == 0)
 		stem -= sizeof suffix - 1;
 	snprintf(pixels_name, sizeof pixels_name, "%.*s.pixels", (int)stem, launch->name);
+	char what[sizeof pixels_name + 16];
+	snprintf(what, sizeof what, "%s loaded", pixels_name);
 	uint32_t bytes;
 	const NTSTATUS status = files_read(pixels_name, PIXELS_MAX_BYTES, &launch->pixels_data, &bytes);
 	if (status == STATUS_OBJECT_NAME_NOT_FOUND) {
@@ -190,26 +222,24 @@ static bool load_expected_pixels(Launch *launch)
 		return true;
 	}
 	if (!NT_SUCCESS(status))
-		return loaded(pixels_name, false);
+		return load_failed(launch, what, read_failure(status), status);
 	char reason[PIXELS_REASON_BYTES];
-	if (!pixels_parse(launch->pixels_data, bytes, &launch->expected, reason)) {
-		xsdk_log_write("splat: %s: %s", pixels_name, reason);
-		return loaded(pixels_name, false);
-	}
+	if (!pixels_parse(launch->pixels_data, bytes, &launch->expected, reason))
+		return load_failed(launch, what, reason, STATUS_FILE_CORRUPT_ERROR);
 	const ExpectedPixels *const expected = &launch->expected;
 	const Camera *const camera = &expected->camera;
 	if (camera->width != FRAME_WIDTH || camera->height != FRAME_HEIGHT || expected->tolerance > MAX_TOLERANCE) {
-		xsdk_log_write("splat: %s: a %ux%u frame within %u, where the title draws %ux%u", pixels_name,
+		snprintf(reason, sizeof reason, "a %ux%u frame within %u, where the title draws %ux%u",
 			(unsigned)camera->width, (unsigned)camera->height, (unsigned)expected->tolerance, (unsigned)FRAME_WIDTH,
 			(unsigned)FRAME_HEIGHT);
-		return loaded(pixels_name, false);
+		return load_failed(launch, what, reason, STATUS_FILE_CORRUPT_ERROR);
 	}
 	for (uint32_t i = 0; i < expected->pixel_count; i++) {
 		const ExpectedPixel pixel = pixels_at(expected, i);
 		if (pixel.x >= FRAME_WIDTH || pixel.y >= FRAME_HEIGHT) {
-			xsdk_log_write("splat: %s: pixel %u at (%u, %u) is outside the frame", pixels_name, (unsigned)i,
+			snprintf(reason, sizeof reason, "pixel %u at (%u, %u) is outside the frame", (unsigned)i,
 				(unsigned)pixel.x, (unsigned)pixel.y);
-			return loaded(pixels_name, false);
+			return load_failed(launch, what, reason, STATUS_FILE_CORRUPT_ERROR);
 		}
 	}
 	xsdk_log_write("splat: %s: %u pixels from (%.3f, %.3f, %.3f) towards (%.3f, %.3f, %.3f)", pixels_name,
@@ -217,7 +247,8 @@ static bool load_expected_pixels(Launch *launch)
 		(double)camera->target[0], (double)camera->target[1], (double)camera->target[2]);
 	launch->checking = true;
 	launch->camera = *camera;
-	return loaded(pixels_name, true);
+	check(what, true);
+	return true;
 }
 
 // The corners and Draw records into GPU memory, which takes volatile 32-bit stores (xsdk docs/PITFALLS.md).
@@ -227,8 +258,9 @@ static bool upload(Launch *launch)
 	const uint32_t bytes = RECORDS_OFFSET + splat_count * DRAW_RECORD_BYTES;
 	launch->memory = xsdk_gpu_alloc(bytes);
 	if (!launch->memory) {
-		xsdk_log_write("splat: xsdk_gpu_alloc of %u bytes failed", (unsigned)bytes);
-		return false;
+		char reason[64];
+		snprintf(reason, sizeof reason, "xsdk_gpu_alloc of %u bytes failed", (unsigned)bytes);
+		return load_failed(launch, "the Draw records uploaded", reason, STATUS_NO_MEMORY);
 	}
 	static const float corners[CORNERS][2] = { { -1, -1 }, { 1, -1 }, { 1, 1 }, { -1, -1 }, { 1, 1 }, { -1, 1 } };
 	uint32_t words[CORNERS_BYTES / 4];
@@ -261,16 +293,52 @@ static bool prepare(Launch *launch)
 		memcpy(launch->camera.eye, scene->start_position, sizeof launch->camera.eye);
 		memcpy(launch->camera.target, scene->start_target, sizeof launch->camera.target);
 	}
-	if (!camera_constants(&launch->camera, launch->constants)) {
-		xsdk_log_write("splat: the camera looks straight up or down, or at its own eye");
-		check("the camera can be drawn from", false);
-		return false;
+	if (!camera_constants(&launch->camera, launch->constants))
+		return load_failed(launch, "the camera can be drawn from", "it looks straight up or down, or at its own eye",
+			STATUS_INVALID_PARAMETER);
+	return upload(launch);
+}
+
+// The failure as the error screen shows it: broken into lines of at most columns cells, at a space where there is one.
+static void wrap(const char *text, uint32_t columns, char *lines, size_t bytes)
+{
+	size_t at = 0;
+	while (*text && at + 1 < bytes) {
+		size_t length = strlen(text);
+		if (length > columns) {
+			length = columns;
+			while (length > 0 && text[length] != ' ')
+				length--;
+			if (length == 0)
+				length = columns;
+		}
+		if (at && at + 1 < bytes)
+			lines[at++] = '\n';
+		for (size_t i = 0; i < length && at + 1 < bytes; i++)
+			lines[at++] = text[i];
+		text += length;
+		while (*text == ' ')
+			text++;
 	}
-	if (!upload(launch)) {
-		check("the Draw records uploaded", false);
-		return false;
+	lines[at] = '\0';
+}
+
+// The plain error screen: the heading, the failure as its FAIL line gives it, and how to leave. Without text, only its
+// background.
+static void draw_error_screen(const char *lines, bool text, uint32_t address)
+{
+	xsdk_gpu_set_target(FRAME_WIDTH, FRAME_HEIGHT);
+	if (text) {
+#ifdef VIEWER_BREAK
+		// Broken: the heading in the background's colour, which the error screen's check should see as no text.
+		xsdk_text_draw(ERROR_LEFT, ERROR_HEADING_TOP, ERROR_HEADING_SCALE, ERROR_BACKGROUND_ARGB, error_heading);
+#else
+		xsdk_text_draw(ERROR_LEFT, ERROR_HEADING_TOP, ERROR_HEADING_SCALE, ERROR_TEXT_ARGB, error_heading);
+#endif
+		xsdk_text_draw(ERROR_LEFT, ERROR_DETAIL_TOP, 1, ERROR_TEXT_ARGB, lines);
+		xsdk_text_draw(ERROR_LEFT, ERROR_BACK_TOP, ERROR_BACK_SCALE, ERROR_TEXT_ARGB, error_back);
 	}
-	return true;
+	xsdk_gpu_resolve(address, FRAME_WIDTH, FRAME_HEIGHT, ERROR_BACKGROUND_ARGB);
 }
 
 static void draw(const Launch *launch, const XsdkShader *vertex, const XsdkShader *pixel, const XsdkBlendState *blend,
@@ -293,10 +361,13 @@ static void draw(const Launch *launch, const XsdkShader *vertex, const XsdkShade
 	xsdk_gpu_resolve(address, FRAME_WIDTH, FRAME_HEIGHT, launch->background_argb);
 }
 
-// Draws until Back. Returns whether frame 1 was drawn and, in a check run, checked.
-static bool draw_until_back(
-	const Launch *launch, const XsdkShader *vertex, const XsdkShader *pixel, const XsdkBlendState *blend)
+// Draws the Scene, or the error screen if it can't be drawn, until Back. Returns whether frame 1 was drawn and, in a
+// check run or on the error screen, checked.
+static bool draw_until_back(const Launch *launch, const XsdkShader *vertex, const XsdkShader *pixel,
+	const XsdkBlendState *blend, bool text)
 {
+	static char lines[ERROR_BYTES + ERROR_BYTES / ERROR_COLUMNS + 1];
+	wrap(launch->error, ERROR_COLUMNS, lines, sizeof lines);
 	bool checked = false;
 	for (uint32_t frame = 0;; frame++) {
 		INPUT_STATE input = { 0 };
@@ -308,9 +379,14 @@ static bool draw_until_back(
 			xsdk_log_write("splat: xsdk_present_begin failed: 0x%08X", (unsigned)status);
 			return checked;
 		}
-		draw(launch, vertex, pixel, blend, address);
+		if (launch->error[0])
+			draw_error_screen(lines, text, address);
+		else
+			draw(launch, vertex, pixel, blend, address);
 		// Frame 0's background is whatever eDRAM held, so the checks look at frame 1.
-		if (frame == 1 && launch->checking)
+		if (frame == 1 && launch->error[0])
+			checked = check_error_screen(address);
+		else if (frame == 1 && launch->checking)
 			checked = check_frame(launch, address);
 		xsdk_present_end();
 	}
@@ -359,8 +435,15 @@ int main(void)
 	// Big: the camera's constants and the Scene's state stay off the stack.
 	static Launch launch;
 	launch.background_argb = 0xFF000000u;
-	// A Scene that can't be drawn leaves an empty frame until Back; ticket 05 gives it an error screen.
+	// A Scene that can't be drawn shows the error screen until Back.
 	const bool drawable = prepare(&launch);
+	bool text = false;
+	if (!drawable) {
+		status = xsdk_text_open();
+		text = NT_SUCCESS(status);
+		if (!text)
+			xsdk_log_write("splat: xsdk_text_open failed: 0x%08X", (unsigned)status);
+	}
 	uint32_t width = 0;
 	uint32_t height = 0;
 	status = xsdk_present_open(XSDK_DISPLAY_720P, BUFFERS, SWAP_INTERVAL, &width, &height);
@@ -371,14 +454,16 @@ int main(void)
 	}
 	bool checked = false;
 	if (width == FRAME_WIDTH && height == FRAME_HEIGHT)
-		checked = draw_until_back(&launch, &vertex, &pixel, &blend);
+		checked = draw_until_back(&launch, &vertex, &pixel, &blend, text);
 	else
 		xsdk_log_write("splat: the display gave %ux%u, not %ux%u", (unsigned)width, (unsigned)height,
 			(unsigned)FRAME_WIDTH, (unsigned)FRAME_HEIGHT);
-	// A check run that ends before its checks have looked at a frame has proved nothing.
-	if (launch.checking && !checked)
+	// A check run or an error screen that ends before its checks have looked at a frame has proved nothing.
+	if ((launch.checking || !drawable) && !checked)
 		check("a frame was drawn and checked", false);
 	xsdk_present_close();
+	if (text)
+		xsdk_text_close();
 	if (launch.memory)
 		xsdk_gpu_free(launch.memory);
 	free(launch.pixels_data);
@@ -409,6 +494,39 @@ static int finish(int status)
 {
 	xsdk_log_write("checks: %u passed, %u failed", (unsigned)passed_count, (unsigned)failed_count);
 	return status != 0 || failed_count != 0;
+}
+
+// Checks the error screen the GPU has been asked to resolve to address: its background where nothing is drawn, and its
+// heading's text across the row through the heading's middle. Returns whether it could look.
+static bool check_error_screen(uint32_t address)
+{
+	NTSTATUS status = xsdk_gpu_wait(xsdk_gpu_fence(), FENCE_TIMEOUT_MS);
+	if (!NT_SUCCESS(status)) {
+		xsdk_log_write("splat: xsdk_gpu_wait failed: 0x%08X", (unsigned)status);
+		return false;
+	}
+	XsdkTexture frame;
+	status = xsdk_texture_init(&frame, XSDK_FORMAT_A8R8G8B8, FRAME_WIDTH, FRAME_HEIGHT, 1, true);
+	if (!NT_SUCCESS(status)) {
+		xsdk_log_write("splat: xsdk_texture_init failed: 0x%08X", (unsigned)status);
+		return false;
+	}
+	xsdk_texture_attach(&frame, xsdk_present_pixels(address));
+	static uint32_t row[FRAME_WIDTH];
+	const uint32_t y = ERROR_HEADING_TOP + XSDK_TEXT_CELL_HEIGHT * ERROR_HEADING_SCALE / 2;
+	xsdk_texture_download_rows(&frame, 0, y, 1, row, sizeof row);
+	// Each pixel's bytes are B, G, R, then A, as check_frame reads them.
+	const uint32_t background = __builtin_bswap32(row[0]) & 0xFFFFFF;
+	uint32_t text_pixels = 0;
+	for (uint32_t x = 0; x < FRAME_WIDTH; x++)
+		text_pixels += (__builtin_bswap32(row[x]) & 0xFFFFFF) == (ERROR_TEXT_ARGB & 0xFFFFFF);
+	const bool passed = background == (ERROR_BACKGROUND_ARGB & 0xFFFFFF) && text_pixels > 0;
+	if (!passed)
+		xsdk_log_write("splat: the error screen's row %u held %06X at its left edge, expected %06X, and %u pixels of "
+					   "text",
+			(unsigned)y, (unsigned)background, (unsigned)(ERROR_BACKGROUND_ARGB & 0xFFFFFF), (unsigned)text_pixels);
+	check("the error screen was drawn", passed);
+	return true;
 }
 
 static bool within_tolerance(uint32_t actual, uint32_t expected, uint32_t tolerance)

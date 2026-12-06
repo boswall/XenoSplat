@@ -1,7 +1,8 @@
 import numpy as np
+import pytest
 
 from splatconv.cli import main
-from splatconv.scene_file import read_scene_file
+from splatconv.scene_file import SceneFileError, read_scene_file
 
 
 def test_one_splat_test_scene_reads_back_as_written(tmp_path):
@@ -52,3 +53,44 @@ def test_test_scenes_are_the_same_bytes_every_run(tmp_path):
     assert "one_splat.ply" in names and "one_splat.xsplat" in names
     for name in names:
         assert (tmp_path / "a" / name).read_bytes() == (tmp_path / "b" / name).read_bytes(), name
+
+
+def _broken(tmp_path, name):
+    main(["testscenes", "-o", str(tmp_path)])
+    good = (tmp_path / "one_splat.xsplat").read_bytes()
+    return good, (tmp_path / f"{name}.xsplat").read_bytes(), tmp_path / f"{name}.xsplat"
+
+
+def test_broken_magic_differs_from_the_good_file_only_in_its_magic(tmp_path):
+    good, broken, path = _broken(tmp_path, "broken_magic")
+
+    assert len(broken) == len(good) and broken[4:] == good[4:]
+    assert broken[0:4] != b"XSPL"
+    with pytest.raises(SceneFileError, match="wrong magic"):
+        read_scene_file(path)
+
+
+def test_broken_version_differs_from_the_good_file_only_in_its_version(tmp_path):
+    good, broken, path = _broken(tmp_path, "broken_version")
+
+    assert len(broken) == len(good) and broken[:4] == good[:4] and broken[8:] == good[8:]
+    assert broken[4:8] == bytes.fromhex("00000002")
+    with pytest.raises(SceneFileError, match="version 2, expected 1"):
+        read_scene_file(path)
+
+
+def test_broken_truncated_is_the_good_file_cut_short_in_its_splats(tmp_path):
+    good, broken, path = _broken(tmp_path, "broken_truncated")
+
+    assert 80 + 48 < len(broken) < len(good) and good.startswith(broken)
+    with pytest.raises(SceneFileError, match=f"{len(broken)} bytes, the header says {len(good)}"):
+        read_scene_file(path)
+
+
+def test_broken_sizes_claims_more_splats_than_the_file_holds(tmp_path):
+    good, broken, path = _broken(tmp_path, "broken_sizes")
+
+    assert len(broken) == len(good) and broken[:8] == good[:8] and broken[12:] == good[12:]
+    assert broken[8:12] == bytes.fromhex("00000002")  # splat_count 2, still one Chunk of 8192
+    with pytest.raises(SceneFileError, match=f"{len(good)} bytes, the header says {len(good) + 16}"):
+        read_scene_file(path)
