@@ -4,7 +4,7 @@
 
 **Blocked by:** 11, 12, 13
 
-**Status:** open
+**Status:** claimed
 
 - [ ] A real ~100k-Splat Scene's Benchmark shows a median frame time ≤ 33.3 ms and a p99 that holds 30 fps
 - [ ] Each tuning step's before/after `bench:` lines are recorded in this ticket
