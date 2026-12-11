@@ -4,7 +4,7 @@
 
 **Blocked by:** 09, 10
 
-**Status:** open
+**Status:** claimed
 
 - [ ] Every Test scene still passes its check run
 - [ ] A multi-Chunk Test scene with Chunks behind the camera shows a lower visible count in `perf:` than its total

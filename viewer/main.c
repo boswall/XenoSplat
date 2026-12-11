@@ -156,6 +156,8 @@ typedef struct {
 	volatile uint32_t *memory;
 	volatile uint32_t *buffers[SORT_BUFFERS];
 	uint32_t splat_count;
+	// The Chunks' boxes, which the drawing thread culls each frame.
+	ChunkBox *boxes;
 	// Why the Scene can't be drawn, for the error screen; empty while it can.
 	char error[ERROR_BYTES];
 } Launch;
@@ -354,7 +356,17 @@ static bool upload(Launch *launch, Sorter *sorter)
 	for (uint32_t b = 0; b < SORT_BUFFERS; b++)
 		launch->buffers[b] = launch->memory + (RECORDS_OFFSET + b * buffer_bytes) / 4;
 	launch->splat_count = splat_count;
-	const NTSTATUS status = sorter_open(sorter, launch->records, splat_count, launch->buffers);
+	const uint32_t chunk_count = launch->scene.chunk_count;
+	launch->boxes = malloc((chunk_count ? chunk_count : 1) * sizeof *launch->boxes);
+	if (!launch->boxes) {
+		char reason[64];
+		snprintf(reason, sizeof reason, "malloc of boxes for %u Chunks failed", (unsigned)chunk_count);
+		return load_failed(launch, "the Chunks' boxes made", reason, STATUS_NO_MEMORY);
+	}
+	for (uint32_t c = 0; c < chunk_count; c++)
+		scene_chunk_box(&launch->scene, c, launch->boxes[c].min, launch->boxes[c].max);
+	const NTSTATUS status = sorter_open(sorter, launch->records, splat_count, launch->boxes, chunk_count,
+		launch->scene.chunk_size, launch->buffers);
 	if (!NT_SUCCESS(status))
 		return load_failed(launch, "the sort started", "its worker or scratch couldn't be had", status);
 	return true;
@@ -428,14 +440,14 @@ static void draw_error_screen(const char *lines, bool text)
 	}
 }
 
-// Draws the Splats from the instance buffer the sort last filled, then fences the draw. Returns the fence, which tells
-// the sort when the GPU has finished reading that buffer; 0 if nothing was drawn.
-static uint32_t draw(const Launch *launch, int32_t buffer, const float *constants, const XsdkShader *vertex,
-	const XsdkShader *pixel, const XsdkBlendState *blend)
+// Draws the splats Splats in the instance buffer the sort last filled, then fences the draw. Returns the fence, which
+// tells the sort when the GPU has finished reading that buffer; 0 if nothing was drawn.
+static uint32_t draw(const Launch *launch, int32_t buffer, uint32_t splats, const float *constants,
+	const XsdkShader *vertex, const XsdkShader *pixel, const XsdkBlendState *blend)
 {
 	// The target and the resolve both undo blending and the shaders, so they are set again each frame.
 	xsdk_gpu_set_target(FRAME_WIDTH, FRAME_HEIGHT);
-	if (launch->splat_count && buffer >= 0) {
+	if (splats && buffer >= 0) {
 		xsdk_gpu_set_shaders(vertex, pixel);
 		xsdk_built_shader_set_literals(&splat_vert);
 		xsdk_built_shader_set_literals(&splat_frag);
@@ -443,8 +455,8 @@ static uint32_t draw(const Launch *launch, int32_t buffer, const float *constant
 		xsdk_gpu_set_blend(blend);
 		xsdk_gpu_set_vertices(0, xsdk_gpu_address(launch->memory), CORNERS_BYTES);
 		xsdk_gpu_set_vertices(
-			1, xsdk_gpu_address(launch->buffers[buffer]), launch->splat_count * DRAW_RECORD_BYTES);
-		xsdk_gpu_draw_instanced(XSDK_PRIMITIVE_TRIANGLE_LIST, CORNERS, 0, launch->splat_count);
+			1, xsdk_gpu_address(launch->buffers[buffer]), splats * DRAW_RECORD_BYTES);
+		xsdk_gpu_draw_instanced(XSDK_PRIMITIVE_TRIANGLE_LIST, CORNERS, 0, splats);
 		return xsdk_gpu_fence();
 	}
 	return 0;
@@ -578,10 +590,16 @@ static bool draw_until_back(const Launch *launch, Sorter *sorter, const XsdkShad
 		} else {
 			// A frame the checks look at is drawn in its own camera's order; others may draw the last order done.
 			SortTaken taken;
-			const int32_t buffer = sorter_frame(sorter, &camera, check_now, &taken);
+			uint32_t splats;
+			const int32_t buffer = sorter_frame(sorter, &camera, check_now, &splats, &taken);
 			if (taken.taken && perf)
 				perf_sorted(perf, taken.sort_us, taken.copy_us);
-			const uint32_t fence = draw(launch, buffer, constants, vertex, pixel, blend);
+			if (perf)
+				perf_drawn(perf, splats);
+			if (check_now)
+				xsdk_log_write("splat: frame %u: %u of %u Splats visible", (unsigned)frame, (unsigned)splats,
+					(unsigned)launch->splat_count);
+			const uint32_t fence = draw(launch, buffer, splats, constants, vertex, pixel, blend);
 			if (fence)
 				sorter_drawn(sorter, fence);
 		}
@@ -595,9 +613,8 @@ static bool draw_until_back(const Launch *launch, Sorter *sorter, const XsdkShad
 			perf_frame_end(perf, frame);
 		if (orbit_ends) {
 			orbit.ended = true;
-			// Every Splat is drawn every frame until Chunks are culled.
 			if (perf)
-				perf_bench_end(perf, launch->splat_count);
+				perf_bench_end(perf);
 		}
 		if (frame == 1 && launch->error[0])
 			checked = check_error_screen(address);
@@ -714,6 +731,7 @@ int main(void)
 	if (launch.memory)
 		xsdk_gpu_free(launch.memory);
 	free(launch.records);
+	free(launch.boxes);
 	free(launch.pixels_data);
 	free(launch.scene_data);
 	xsdk_shader_free(&pixel);

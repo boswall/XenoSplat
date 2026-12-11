@@ -245,3 +245,25 @@ def test_overlap_test_scene_blends_each_stack_back_to_front_whatever_its_file_or
         orders.add(tuple(np.argsort(np.argsort(depth[stack]))))
     # Every file order of three appears, so a draw in any order but back to front gets some stack wrong.
     assert len(orders) == 6
+
+
+def test_surround_test_scene_has_chunks_wholly_behind_its_start_camera_and_draws_those_in_front(tmp_path):
+    main(["testscenes", "-o", str(tmp_path)])
+    data = (tmp_path / "surround.xsplat").read_bytes()
+    header = np.frombuffer(data, HEADER, count=1)[0]
+    chunks = np.frombuffer(data, CHUNK, count=int(header["chunk_count"]), offset=HEADER.itemsize)
+    eye = header["start_position"].astype(np.float64)
+    forward = header["start_target"].astype(np.float64) - eye
+    forward /= np.linalg.norm(forward)
+
+    def depths(chunk):
+        corners = np.array([[(chunk["box_min"], chunk["box_max"])[(k >> axis) & 1][axis] for axis in range(3)]
+                            for k in range(8)], np.float64)
+        return (corners - eye) @ forward
+
+    behind = [c for c, chunk in enumerate(chunks) if depths(chunk).max() < 0.0]
+    in_front = [c for c, chunk in enumerate(chunks) if depths(chunk).min() > 0.0]
+    assert len(behind) >= 2 and len(in_front) >= 2
+    expected = read_expected_pixels(tmp_path / "surround.pixels")
+    background = tuple(int(round(c * 255)) for c in read_scene_file(tmp_path / "surround.xsplat").background)
+    assert sum(pixel.rgb != background for pixel in expected.pixels) >= 8

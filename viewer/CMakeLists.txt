@@ -19,14 +19,22 @@ project(splat C)
 #   fence       one instance buffer, rewritten while it's drawn from (with many in free flight, the buffer check fails
 #               once turning has sorted a while)
 #   bench       the Benchmark's orbit turns only half way round (the whole-orbit check fails)
+#   cull        Chunks culled by the frustum not widened 1.3 times (surround's pixels at the frame's sides fail)
+#   workers     each sort worker places its Splats as if the slices before its own were empty (overlap's stacks fail)
 set(VIEWER_BREAK "" CACHE STRING
-	"Break the viewer on purpose: a list of focal, heading, quaternion, dilation, start, pitch, roll, sort, follow, still, fence and bench; empty for none")
-set(breaks focal heading quaternion dilation start pitch roll sort follow still fence bench)
+	"Break the viewer on purpose: a list of focal, heading, quaternion, dilation, start, pitch, roll, sort, follow, still, fence, bench, cull and workers; empty for none")
+set(breaks focal heading quaternion dilation start pitch roll sort follow still fence bench cull workers)
 foreach(break_name IN LISTS VIEWER_BREAK)
 	if(NOT break_name IN_LIST breaks)
 		message(FATAL_ERROR "VIEWER_BREAK=${VIEWER_BREAK}: ${break_name} isn't one of ${breaks}")
 	endif()
 endforeach()
+
+# The sort's workers, on hardware threads 2 and up: 4 as the spec has it, or fewer to time the sort against them.
+set(VIEWER_SORT_WORKERS 4 CACHE STRING "Sort workers, 1 to 4")
+if(NOT VIEWER_SORT_WORKERS MATCHES "^[1-4]$")
+	message(FATAL_ERROR "VIEWER_SORT_WORKERS=${VIEWER_SORT_WORKERS} isn't 1 to 4")
+endif()
 
 # The target names the .xex and its log, so Aurora's file browser shows splat_experiment.xex.
 set(title splat_experiment)
@@ -37,11 +45,12 @@ add_custom_target(build_info
 		"${CMAKE_CURRENT_SOURCE_DIR}/build_info.cmake"
 	BYPRODUCTS "${build_info}"
 	VERBATIM)
-add_executable(${title} main.c bench.c camera.c files.c flight.c perf.c pixels.c scene.c sort.c "${build_info}")
+add_executable(${title} main.c bench.c camera.c cull.c files.c flight.c perf.c pixels.c scene.c sort.c "${build_info}")
 add_dependencies(${title} build_info)
 target_include_directories(${title} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 set_target_properties(${title} PROPERTIES C_STANDARD 17 C_EXTENSIONS ON)
 target_compile_options(${title} PRIVATE -Wall -Wextra -Werror)
+target_compile_definitions(${title} PRIVATE VIEWER_SORT_WORKERS=${VIEWER_SORT_WORKERS})
 foreach(break_name IN LISTS VIEWER_BREAK)
 	string(TOUPPER "${break_name}" break_name)
 	target_compile_definitions(${title} PRIVATE VIEWER_BREAK_${break_name})

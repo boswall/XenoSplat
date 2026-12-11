@@ -156,6 +156,15 @@ static void decode_rotation(const uint8_t *bytes, float q[4])
 	q[largest] = sqrtf(sum < 1.0f ? 1.0f - sum : 0.0f);
 }
 
+void scene_chunk_box(const Scene *scene, uint32_t chunk, float box_min[3], float box_max[3])
+{
+	const size_t at = SCENE_HEADER_BYTES + (size_t)chunk * SCENE_CHUNK_BYTES;
+	for (int i = 0; i < 3; i++) {
+		box_min[i] = f32_at(scene->data, at + CHUNK_BOX_MIN + 4 * (size_t)i);
+		box_max[i] = f32_at(scene->data, at + CHUNK_BOX_MAX + 4 * (size_t)i);
+	}
+}
+
 void scene_draw_record(const Scene *scene, uint32_t index, uint32_t words[DRAW_RECORD_WORDS])
 {
 	const uint8_t *const data = scene->data;

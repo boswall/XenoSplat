@@ -48,6 +48,9 @@ bool scene_parse(const uint8_t *data, uint32_t bytes, Scene *scene, char reason[
 // their centre, at least a millimetre. Free flight's planes and speed scale with it.
 float scene_reach(const Scene *scene);
 
+// Chunk chunk's box: the smallest and the largest x, y and z of its Splats' positions.
+void scene_chunk_box(const Scene *scene, uint32_t chunk, float box_min[3], float box_max[3]);
+
 // Splat index's Draw record, as the words GPU memory takes, each a big-endian 32-bit store.
 void scene_draw_record(const Scene *scene, uint32_t index, uint32_t words[DRAW_RECORD_WORDS]);
 

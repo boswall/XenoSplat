@@ -55,6 +55,7 @@ static void start_period(Perf *perf, uint64_t now)
 	perf->gpu_ticks = (PerfTally){ 0 };
 	perf->sort_us = (PerfTally){ 0 };
 	perf->copy_us = (PerfTally){ 0 };
+	perf->visible = (PerfTally){ 0 };
 	perf->missed_at_start = missed_vblanks();
 }
 
@@ -134,15 +135,22 @@ static void log_period(const Perf *perf, uint64_t now)
 {
 	const double seconds = (double)(now - perf->period_start_us) / 1e6;
 	// The GPU's frames are those whose clocks came back this period, a few frames behind, fewer if a fence wait failed.
-	xsdk_log_write("perf: %u Splats, %u frames in %.2f s, frame %.2f ms mean %.2f ms max, GPU %.2f ms mean %.2f ms max "
-				   "over %u frames, %u vblanks missed, %u sorts, sort %.2f ms mean %.2f ms max, copy %.2f ms mean %.2f ms "
-				   "max",
-		(unsigned)perf->splat_count, (unsigned)perf->frame_us.count, seconds, mean(&perf->frame_us) / 1000.0,
-		(double)perf->frame_us.max / 1000.0, mean(&perf->gpu_ticks) / gpu_ticks_per_ms,
+	xsdk_log_write("perf: %.0f of %u Splats visible, %u frames in %.2f s, frame %.2f ms mean %.2f ms max, GPU %.2f ms "
+				   "mean %.2f ms max over %u frames, %u vblanks missed, %u sorts, sort %.2f ms mean %.2f ms max, copy "
+				   "%.2f ms mean %.2f ms max",
+		mean(&perf->visible), (unsigned)perf->splat_count, (unsigned)perf->frame_us.count, seconds,
+		mean(&perf->frame_us) / 1000.0, (double)perf->frame_us.max / 1000.0, mean(&perf->gpu_ticks) / gpu_ticks_per_ms,
 		(double)perf->gpu_ticks.max / gpu_ticks_per_ms, (unsigned)perf->gpu_ticks.count,
 		(unsigned)(missed_vblanks() - perf->missed_at_start), (unsigned)perf->sort_us.count,
 		mean(&perf->sort_us) / 1000.0, (double)perf->sort_us.max / 1000.0, mean(&perf->copy_us) / 1000.0,
 		(double)perf->copy_us.max / 1000.0);
+}
+
+void perf_drawn(Perf *perf, uint32_t splats)
+{
+	tally(&perf->visible, splats);
+	if (perf->recording)
+		tally(&perf->bench_visible, splats);
 }
 
 void perf_sorted(Perf *perf, uint64_t sort_us, uint64_t copy_us)
@@ -208,7 +216,7 @@ static void spread(uint32_t *samples, uint32_t count, double per_ms, double out[
 	out[2] = samples[p99] / per_ms;
 }
 
-void perf_bench_end(Perf *perf, uint32_t visible)
+void perf_bench_end(Perf *perf)
 {
 	if (!perf->recording)
 		return;
@@ -229,10 +237,10 @@ void perf_bench_end(Perf *perf, uint32_t visible)
 	spread(perf->samples + SAMPLE_GPU * capacity, perf->gpus, gpu_ticks_per_ms, gpu);
 	spread(perf->samples + SAMPLE_SORT * capacity, perf->sorts, 1000.0, sort);
 	spread(perf->samples + SAMPLE_COPY * capacity, perf->sorts, 1000.0, copy);
-	xsdk_log_write("bench: %u of %u Splats visible, %.2f s, %u frames, %u vblanks missed; min/median/p99: frame "
+	xsdk_log_write("bench: %.0f of %u Splats visible, %.2f s, %u frames, %u vblanks missed; min/median/p99: frame "
 				   "%.2f/%.2f/%.2f ms, GPU %.2f/%.2f/%.2f ms over %u frames, sort %.2f/%.2f/%.2f ms, copy %.2f/%.2f/%.2f "
 				   "ms over %u sorts",
-		(unsigned)visible, (unsigned)perf->splat_count, (double)(now - perf->bench_start_us) / 1e6,
+		mean(&perf->bench_visible), (unsigned)perf->splat_count, (double)(now - perf->bench_start_us) / 1e6,
 		(unsigned)perf->frames, (unsigned)(missed_vblanks() - perf->bench_missed_at_start), frame[0], frame[1],
 		frame[2], gpu[0], gpu[1], gpu[2], (unsigned)perf->gpus, sort[0], sort[1], sort[2], copy[0], copy[1], copy[2],
 		(unsigned)perf->sorts);

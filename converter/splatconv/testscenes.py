@@ -12,7 +12,7 @@ from splatconv.pixels_file import write_expected_pixels
 from splatconv.quaternion import about
 from splatconv.render import reference_pixels
 from splatconv.scene import Scene
-from splatconv.scene_file import read_scene_file, write_scene_file
+from splatconv.scene_file import DEFAULT_CHUNK_SIZE, read_scene_file, write_scene_file
 
 
 def _from_2m() -> dict:
@@ -129,7 +129,37 @@ def overlap() -> Scene:
     )
 
 
-TEST_SCENES = {"one_splat": one_splat, "grid": grid, "stretched": stretched, "many": many, "overlap": overlap}
+def surround() -> Scene:
+    """512 round Splats on a ring 2 m round the Start camera at the origin, which looks along -Z: 64 columns, one each
+    5.625 degrees, of 8 rows. The Splats go a column at a time from straight ahead round to the right, so that
+    its Chunks of 64 Splats are 45-degree sectors of the ring: those ahead are drawn, those behind lie wholly behind the
+    camera, which checks that culling them changes no pixel."""
+    columns, rows, radius = 64, 8, 2.0
+    column, row = np.meshgrid(np.arange(columns), np.arange(rows), indexing="ij")
+    column, row = column.ravel(), row.ravel()
+    n = len(column)
+    angle = 2 * np.pi * (column + 0.5) / columns
+    hue = column / columns
+    brightness = 0.4 + 0.6 * (row + 1) / rows
+    return Scene(
+        positions=np.stack([radius * np.sin(angle), (row - (rows - 1) / 2) * 0.2, -radius * np.cos(angle)], axis=1),
+        scales=np.full((n, 3), 0.05),
+        rotations=np.tile([1.0, 0.0, 0.0, 0.0], (n, 1)),
+        colours=brightness[:, None] * np.stack([0.5 + 0.5 * np.cos(2 * np.pi * hue),
+                                                0.5 + 0.5 * np.cos(2 * np.pi * (hue - 1 / 3)),
+                                                0.5 + 0.5 * np.cos(2 * np.pi * (hue - 2 / 3))], axis=1),
+        opacities=np.full(n, 0.9),
+        start_position=np.array([0.0, 0.0, 0.0]),
+        start_target=np.array([0.0, 0.0, -1.0]),
+        background=np.array([0.0, 0.0, 0.0]),
+    )
+
+
+TEST_SCENES = {"one_splat": one_splat, "grid": grid, "stretched": stretched, "many": many, "overlap": overlap,
+               "surround": surround}
+
+# Test scenes cut into Chunks smaller than the default, so that there are several to cull.
+TEST_CHUNK_SIZES = {"surround": 64}
 
 # Broken Scene files, each the one-Splat Scene file damaged in one way, so that the title's load failures can be run.
 BROKEN_SCENE_FILES = {
@@ -156,7 +186,7 @@ def write_test_scenes(out_dir: Path) -> list[Path]:
         from_ply = replace(read_ply(ply_path), start_position=scene.start_position,
                            start_target=scene.start_target, background=scene.background)
         xsplat_path = out_dir / f"{name}.xsplat"
-        write_scene_file(from_ply, xsplat_path)
+        write_scene_file(from_ply, xsplat_path, TEST_CHUNK_SIZES.get(name, DEFAULT_CHUNK_SIZE))
         # Rendered from the Scene file, so that the pixels expected are those of the values the console reads.
         stored = read_scene_file(xsplat_path)
         pixels_path = out_dir / f"{name}.pixels"
