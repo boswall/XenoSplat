@@ -81,9 +81,11 @@ Console runs: `docs/console-runs.md` (FTP to Aurora, the user launches the title
 
   Across the four, R2D2's GPU median fell 30.19 to 26.43 ms (-12%) and p99 53.0 to 44.2 (-17%), and its sort 50.5 to
   28.5 ms. It still locks to every second vblank, every third on the close pass (median 34 ms, p99 50): R2D2 is three
-  and a half times the target and the GPU is its limit. BMX on the tuned build (25bc976):
+  and a half times the target and the GPU is its limit. BMX before tuning (ticket 12's build, d864494) and on the
+  tuned build (25bc976):
 
   ```
+  bench: 89693 of 89693 Splats visible, 30.02 s, 1800 frames, 0 vblanks missed; min/median/p99: frame 15.99/16.00/18.00 ms, GPU 4.94/5.83/8.01 ms over 1801 frames, sort 12.92/13.15/13.65 ms, copy 2.10/2.30/3.00 ms over 1734 sorts
   bench: 89693 of 89693 Splats visible, 30.04 s, 1802 frames, 0 vblanks missed; min/median/p99: frame 16.00/16.00/18.00 ms, GPU 4.06/5.17/7.80 ms over 1803 frames, sort 6.61/6.76/7.18 ms, copy 1.58/1.76/3.35 ms over 1801 sorts
   ```
 
@@ -94,3 +96,10 @@ Console runs: `docs/console-runs.md` (FTP to Aurora, the user launches the title
 
   Found on the way: Laundry Room (192,191 Splats) converts with a Start camera that sees nothing (PSNR inf), as stray
   Splats far out stretch its bounds. A Start camera that ignores outliers would make interior Scenes usable.
+
+- 2026-12-11, after review (cd4b77c). No Test scene had a Splat faint enough for step 2's fitted quads to reach short
+  of 3 standard deviations (every opacity was 0.6 or more), so no check could see them. The new `faint` Test scene
+  (seven round white Splats, opacities 0.02 to 0.9) checks each Splat's centre and the pixels 0.6 of the way to its
+  1/255 reach; the `reach` break draws each quad half way. On the console, faint passed on cd4b77c (`checks: 29 passed,
+  0 failed`) and failed on the break, every pixel past half a faint Splat's reach black (`checks: 18 passed, 11
+  failed`).
