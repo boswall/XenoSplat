@@ -113,12 +113,17 @@ its `.pixels`, or delete that from the console, and leave the title running for 
 every 5 seconds it logs a line such as
 
 ```
-perf: 12288 Splats, 300 frames in 5.00 s, frame 16.67 ms mean 16.70 ms max, GPU 9.10 ms mean 9.30 ms max over 300 frames, 0 vblanks missed, 0 sorts, sort 0.00 ms mean 0.00 ms max, copy 0.00 ms mean 0.00 ms max
+perf: 256 of 512 Splats visible, 300 frames in 5.00 s, frame 16.67 ms mean 18.07 ms max, GPU 0.89 ms mean 0.89 ms max over 297 frames, 0 vblanks missed, 1 sorts, sort 0.09 ms mean 0.09 ms max, copy 0.01 ms mean 0.01 ms max
 ```
 
 60 fps held means a mean frame of 16.7 ms and no vblanks missed. The GPU time is the frame's whole span on the GPU
-(`viewer/perf.h`). The sorts are those the drawing thread took in during the period, with their times on the worker:
-none while the camera is still, as the order only changes once it turns (`viewer/sort.h`).
+(`viewer/perf.h`). The visible Splats are the mean over the period of those in the Chunks the frame can see: the
+drawing thread culls the Chunks every frame (`viewer/cull.h`). The sorts are those the drawing thread took in during
+the period, with their times on the workers: none while the camera is still, as the order only changes once it turns
+or sees other Chunks (`viewer/sort.h`).
+
+The sort runs on four workers, on hardware threads 2 to 5. To time it against fewer, build with
+`-DVIEWER_SORT_WORKERS=1` (1 to 4) in a folder of its own, as for a broken build below.
 
 ## Benchmarks
 
@@ -133,7 +138,8 @@ line:
 bench: 89693 of 89693 Splats visible, 30.02 s, 1798 frames, 0 vblanks missed; min/median/p99: frame 16.00/16.00/18.00 ms, GPU 4.93/5.83/8.00 ms over 1799 frames, sort 36.99/37.23/37.48 ms, copy 6.03/6.17/7.87 ms over 600 sorts
 ```
 
-- `<visible> of <total> Splats visible`: those drawn, and the Scene's.
+- `<visible> of <total> Splats visible`: the mean over the orbit's frames of those in the Chunks each could see, and
+  the Scene's.
 - The seconds the orbit took, the frame times measured in it (one fewer than the frames drawn: each is the gap from
   one frame's start to the next), and the vblanks missed during it: none means 60 fps held throughout.
 - Each measure's smallest, median and 99th percentile (nearest rank: the smallest sample at or above 99% of them), in
@@ -157,7 +163,7 @@ build agree within a few percent (ticket 13).
 
 Each check is seen to fail once, from a build broken on purpose in its own folder. `VIEWER_BREAK` names the break
 (`viewer/CMakeLists.txt` lists them and what each should fail: `focal`, `heading`, `quaternion`, `dilation`, `start`,
-`pitch`, `roll`, `sort`, `follow`, `still`, `fence`, `bench`; a list such as `"start;pitch"` breaks several at once):
+`pitch`, `roll`, `sort`, `follow`, `still`, `fence`, `bench`, `cull`, `workers`; a list such as `"start;pitch"` breaks several at once):
 
 ```sh
 cmake -S viewer -B viewer/build-dilation -G Ninja -DCMAKE_TOOLCHAIN_FILE=$(realpath ../xsdk)/cmake/xsdk.cmake \
