@@ -63,6 +63,11 @@ static bool post_semaphore(sem_t *semaphore, const char *which)
 	return false;
 }
 
+static void mark_stuck(Sorter *sorter)
+{
+	__atomic_store_n(&sorter->stuck, true, __ATOMIC_RELEASE);
+}
+
 static void destroy_semaphore(sem_t *semaphore, const char *which)
 {
 	if (sem_destroy(semaphore) != 0)
@@ -77,18 +82,19 @@ static uint32_t slice_start(uint32_t total, uint32_t index)
 }
 
 // The step the workers take together: each waits until all have reached it, and the last to reach it lets the others
-// past. False, logged, if a semaphore failed.
-static bool together(Sorter *sorter, SortWorker *worker)
+// past. A semaphore that fails (logged) marks the sort stuck, and this worker goes on.
+static void together(Sorter *sorter, SortWorker *worker)
 {
-	if (__atomic_add_fetch(&sorter->arrived, 1, __ATOMIC_ACQ_REL) < SORT_WORKERS)
-		return wait_semaphore(&worker->go, "step");
-	__atomic_store_n(&sorter->arrived, 0, __ATOMIC_RELEASE);
-	bool posted = true;
-	for (uint32_t w = 0; w < SORT_WORKERS; w++) {
-		if (w != worker->index)
-			posted = post_semaphore(&sorter->workers[w].go, "step") && posted;
+	if (__atomic_add_fetch(&sorter->arrived, 1, __ATOMIC_ACQ_REL) < SORT_WORKERS) {
+		if (!wait_semaphore(&worker->go, "step"))
+			mark_stuck(sorter);
+		return;
 	}
-	return posted;
+	__atomic_store_n(&sorter->arrived, 0, __ATOMIC_RELEASE);
+	for (uint32_t w = 0; w < SORT_WORKERS; w++) {
+		if (w != worker->index && !post_semaphore(&sorter->workers[w].go, "step"))
+			mark_stuck(sorter);
+	}
 }
 
 // The visible Splats at places lo to hi of the job's list into list, the visible Chunks' Splats one after another in
@@ -138,6 +144,7 @@ static void make_keys(Sorter *sorter, const uint32_t *list, uint32_t lo, uint32_
 	}
 }
 
+// The digit of splat's key at shift.
 static uint32_t digit_of(const Sorter *sorter, uint32_t splat, uint32_t shift)
 {
 	return (uint32_t)(sorter->keys[splat] >> shift) & (SORT_RADIX - 1);
@@ -208,7 +215,8 @@ static void finish_job(Sorter *sorter, uint32_t fence)
 	sorter->result = (SortTaken){ .taken = true,
 		.sort_us = sorter->sorted_us - sorter->start_us,
 		.copy_us = copied_us - sorter->sorted_us };
-	post_semaphore(&sorter->done, "done");
+	if (!post_semaphore(&sorter->done, "done"))
+		mark_stuck(sorter);
 }
 
 // A worker's share of a sort: its slice's keys, the radix sort's two passes with the others, then its slice's records.
@@ -293,11 +301,11 @@ NTSTATUS sorter_open(Sorter *sorter, const uint32_t *records, uint32_t count, co
 	sorter->keys = calloc(n, sizeof *sorter->keys);
 	sorter->order = calloc(n, sizeof *sorter->order);
 	sorter->spare = calloc(n, sizeof *sorter->spare);
-	sorter->seen = calloc(chunks, sizeof *sorter->seen);
-	sorter->asked_seen = calloc(chunks, sizeof *sorter->asked_seen);
+	sorter->visible = calloc(chunks, sizeof *sorter->visible);
+	sorter->asked_visible = calloc(chunks, sizeof *sorter->asked_visible);
 	sorter->job_chunks = calloc(chunks, sizeof *sorter->job_chunks);
 	sorter->job_starts = calloc(chunks + 1, sizeof *sorter->job_starts);
-	if (!sorter->keys || !sorter->order || !sorter->spare || !sorter->seen || !sorter->asked_seen ||
+	if (!sorter->keys || !sorter->order || !sorter->spare || !sorter->visible || !sorter->asked_visible ||
 		!sorter->job_chunks || !sorter->job_starts) {
 		xsdk_log_write("splat: the sort's scratch for %u Splats in %u Chunks couldn't be had: 0x%08X",
 			(unsigned)count, (unsigned)chunk_count, (unsigned)STATUS_NO_MEMORY);
@@ -345,12 +353,9 @@ static void forward_of(const Camera *camera, float forward[3])
 		forward[i] = length > 0.0f ? forward[i] / length : 0.0f;
 }
 
-// Takes in the sort under way once the last worker says it's done, waiting for that if wait: its buffer is drawn from
-// now on, once the GPU's caches drop what they held of it. False if it isn't done, or the wait failed (logged).
-static bool take_finished(Sorter *sorter, bool wait, SortTaken *taken)
+// Takes in the finished sort: its buffer is drawn from now on, once the GPU's caches drop what they held of it.
+static bool took(Sorter *sorter, SortTaken *taken)
 {
-	if (wait ? !wait_semaphore(&sorter->done, "done") : sem_trywait(&sorter->done) != 0)
-		return false;
 	sorter->busy = false;
 	sorter->drawing = (int32_t)sorter->filling;
 	sorter->sorts++;
@@ -361,7 +366,21 @@ static bool take_finished(Sorter *sorter, bool wait, SortTaken *taken)
 	return true;
 }
 
-// The job for the Chunks seen this frame: their list, where each one's Splats start in the sorted list, the visible
+// Takes in the sort under way once the last worker says it's done, waiting for that if wait. False if it isn't done, or
+// the wait failed (logged), which marks the sort stuck.
+static bool take_finished(Sorter *sorter, bool wait, SortTaken *taken)
+{
+	if (!wait)
+		return sem_trywait(&sorter->done) == 0 && took(sorter, taken);
+	if (!wait_semaphore(&sorter->done, "done")) {
+		mark_stuck(sorter);
+		return false;
+	}
+	return took(sorter, taken);
+}
+
+
+// The job for the Chunks visible this frame: their list, where each one's Splats start in the sorted list, the visible
 // Splats, and the nearest and farthest depth along forward any of their boxes reaches.
 static void set_job(Sorter *sorter, const float forward[3])
 {
@@ -370,7 +389,7 @@ static void set_job(Sorter *sorter, const float forward[3])
 	float nearest = INFINITY;
 	float farthest = -INFINITY;
 	for (uint32_t c = 0; c < sorter->chunk_count; c++) {
-		if (!sorter->seen[c])
+		if (!sorter->visible[c])
 			continue;
 		const ChunkBox *const box = &sorter->boxes[c];
 		float least = 0.0f;
@@ -382,7 +401,8 @@ static void set_job(Sorter *sorter, const float forward[3])
 		nearest = fminf(nearest, least);
 		farthest = fmaxf(farthest, most);
 		const uint32_t first = c * sorter->chunk_size;
-		const uint32_t in_chunk = sorter->count - first < sorter->chunk_size ? sorter->count - first : sorter->chunk_size;
+		const uint32_t left = sorter->count - first;
+		const uint32_t in_chunk = left < sorter->chunk_size ? left : sorter->chunk_size;
 		sorter->job_chunks[listed] = c;
 		sorter->job_starts[listed] = splats;
 		listed++;
@@ -396,9 +416,15 @@ static void set_job(Sorter *sorter, const float forward[3])
 	memcpy(sorter->forward, forward, sizeof sorter->forward);
 }
 
-// Asks the workers to sort the Chunks seen along forward into the buffer not drawn from, once the GPU has finished its
-// last draw from it: waiting for that if wait, else leaving the ask for a later frame. Counts an ask for the axis and
-// Chunks the last ask was for, which a still camera would cause. Returns whether it asked.
+// Whether the Chunks this frame can see are those the last ask was for.
+static bool same_visible(const Sorter *sorter)
+{
+	return memcmp(sorter->visible, sorter->asked_visible, sorter->chunk_count * sizeof *sorter->visible) == 0;
+}
+
+// Asks the workers to sort the visible Chunks along forward into the buffer not drawn from, once the GPU has finished
+// its last draw from it: waiting for that if wait, else leaving the ask for a later frame. Counts an ask for the axis
+// and Chunks the last ask was for, which a still camera would cause. Returns whether it asked.
 static bool ask_for_sort(Sorter *sorter, const float forward[3], bool wait)
 {
 #ifdef VIEWER_BREAK_FENCE
@@ -418,28 +444,29 @@ static bool ask_for_sort(Sorter *sorter, const float forward[3], bool wait)
 		}
 	}
 #endif
-	const size_t seen_bytes = sorter->chunk_count * sizeof *sorter->seen;
 	if (sorter->asked && memcmp(forward, sorter->asked_forward, sizeof sorter->asked_forward) == 0 &&
-		memcmp(sorter->seen, sorter->asked_seen, seen_bytes) == 0)
+		same_visible(sorter))
 		sorter->repeated++;
 	set_job(sorter, forward);
 	memcpy(sorter->asked_forward, forward, sizeof sorter->asked_forward);
-	memcpy(sorter->asked_seen, sorter->seen, seen_bytes);
+	memcpy(sorter->asked_visible, sorter->visible, sorter->chunk_count * sizeof *sorter->visible);
 	sorter->filling = filling;
 	sorter->buffer_splats[filling] = sorter->job_splats;
 	sorter->asked = true;
 	sorter->running = SORT_WORKERS;
-	bool posted = true;
-	for (uint32_t w = 0; w < SORT_WORKERS; w++)
-		posted = post_semaphore(&sorter->workers[w].go, "request") && posted;
-	if (!posted)
-		return false;
+	// A worker not started would leave the others waiting on it at their first step.
+	for (uint32_t w = 0; w < SORT_WORKERS; w++) {
+		if (!post_semaphore(&sorter->workers[w].go, "request")) {
+			mark_stuck(sorter);
+			return false;
+		}
+	}
 	sorter->busy = true;
 	return true;
 }
 
-// Whether the camera's forward axis and the Chunks it sees call for a sort: none asked for yet, or other Chunks seen,
-// or turned past the threshold since the last ask, or, with exact, any different from it.
+// Whether the camera's forward axis and the Chunks it sees call for a sort: none asked for yet, or other Chunks
+// visible, or turned past the threshold since the last ask, or, with exact, any different from it.
 static bool wants_sort(const Sorter *sorter, const float forward[3], bool exact)
 {
 	if (!sorter->asked)
@@ -457,7 +484,7 @@ static bool wants_sort(const Sorter *sorter, const float forward[3], bool exact)
 	(void)turn_threshold;
 	return true;
 #else
-	if (memcmp(sorter->seen, sorter->asked_seen, sorter->chunk_count * sizeof *sorter->seen) != 0)
+	if (!same_visible(sorter))
 		return true;
 	if (exact)
 		return memcmp(forward, sorter->asked_forward, sizeof sorter->asked_forward) != 0;
@@ -473,9 +500,14 @@ int32_t sorter_frame(Sorter *sorter, const Camera *camera, bool exact, uint32_t 
 		return -1;
 	if (sorter->busy)
 		take_finished(sorter, false, taken);
+	// Stuck, the last order done is drawn from here on.
+	if (__atomic_load_n(&sorter->stuck, __ATOMIC_ACQUIRE)) {
+		*splats = sorter->drawing < 0 ? 0 : sorter->buffer_splats[sorter->drawing];
+		return sorter->drawing;
+	}
 	float forward[3];
 	forward_of(camera, forward);
-	cull_chunks(sorter->boxes, sorter->chunk_count, camera, sorter->seen);
+	cull_chunks(sorter->boxes, sorter->chunk_count, camera, sorter->visible);
 	if (!sorter->busy && wants_sort(sorter, forward, exact))
 		ask_for_sort(sorter, forward, exact || sorter->drawing < 0);
 	// Nothing to draw yet, or a check that needs this camera's order: wait for the sort under way. One that began before
@@ -503,6 +535,14 @@ SortCounts sorter_close(Sorter *sorter)
 		SortTaken ignored;
 		take_finished(sorter, true, &ignored);
 	}
+	const SortCounts counts = { .sorts = sorter->sorts, .overlapped = sorter->overlapped, .repeated = sorter->repeated };
+	if (__atomic_load_n(&sorter->stuck, __ATOMIC_ACQUIRE)) {
+		xsdk_log_write("splat: a semaphore of the sort's failed, so its workers, semaphores and scratch are left as "
+					   "they are: 0x%08X",
+			(unsigned)STATUS_UNSUCCESSFUL);
+		sorter->started = false;
+		return counts;
+	}
 	sorter->started = false;
 	stop_workers(sorter);
 	for (uint32_t w = 0; w < SORT_WORKERS; w++) {
@@ -516,16 +556,16 @@ SortCounts sorter_close(Sorter *sorter)
 	free(sorter->keys);
 	free(sorter->order);
 	free(sorter->spare);
-	free(sorter->seen);
-	free(sorter->asked_seen);
+	free(sorter->visible);
+	free(sorter->asked_visible);
 	free(sorter->job_chunks);
 	free(sorter->job_starts);
 	sorter->keys = NULL;
 	sorter->order = NULL;
 	sorter->spare = NULL;
-	sorter->seen = NULL;
-	sorter->asked_seen = NULL;
+	sorter->visible = NULL;
+	sorter->asked_visible = NULL;
 	sorter->job_chunks = NULL;
 	sorter->job_starts = NULL;
-	return (SortCounts){ .sorts = sorter->sorts, .overlapped = sorter->overlapped, .repeated = sorter->repeated };
+	return counts;
 }

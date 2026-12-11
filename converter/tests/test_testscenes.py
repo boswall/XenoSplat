@@ -263,7 +263,8 @@ def test_surround_test_scene_has_chunks_wholly_behind_its_start_camera_and_draws
 
     behind = [c for c, chunk in enumerate(chunks) if depths(chunk).max() < 0.0]
     in_front = [c for c, chunk in enumerate(chunks) if depths(chunk).min() > 0.0]
-    assert len(behind) >= 2 and len(in_front) >= 2
+    # A ring of 8 sectors, ahead along -Z: the 4 whose boxes lie past 90 degrees either side are wholly behind.
+    assert len(behind) == 4 and len(in_front) == 4
     expected = read_expected_pixels(tmp_path / "surround.pixels")
     background = tuple(int(round(c * 255)) for c in read_scene_file(tmp_path / "surround.xsplat").background)
     assert sum(pixel.rgb != background for pixel in expected.pixels) >= 8

@@ -87,6 +87,10 @@ struct Sorter {
 	float nearest;
 	float farthest;
 	bool quit;
+	// Set once a semaphore has failed, by whichever thread saw it: a worker may then be left waiting, so no more sorts
+	// are asked for, and sorter_close leaves the workers, their semaphores and their scratch alone (AGENTS.md: nothing
+	// a thread may still wait on is destroyed). Atomic.
+	bool stuck;
 	// The workers' shared state during a job: those that have reached the step they take together, those still
 	// running, whether the buffer's last draw was unfinished when the job began, and the first worker's times.
 	uint32_t arrived;
@@ -102,13 +106,13 @@ struct Sorter {
 	// Sorts that found their buffer's last draw unfinished, or drawn from while they wrote it: the workers' count.
 	uint32_t overlapped;
 	// The rest is the drawing thread's: the buffer it draws from (-1 before the first sort is done) and the Splats in
-	// each buffer, whether a sort is under way, the Chunks this frame can see and those and the forward axis last asked
-	// for, the sorts taken in, and the asks for an axis and Chunks already asked for.
+	// each buffer, whether a sort is under way, the Chunks this frame can see (cull.h) and those and the forward axis
+	// last asked for, the sorts taken in, and the asks for an axis and Chunks already asked for.
 	int32_t drawing;
 	uint32_t buffer_splats[SORT_BUFFERS];
 	bool busy;
-	bool *seen;
-	bool *asked_seen;
+	bool *visible;
+	bool *asked_visible;
 	bool asked;
 	float asked_forward[3];
 	uint32_t sorts;

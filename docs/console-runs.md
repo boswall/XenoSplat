@@ -117,8 +117,9 @@ perf: 256 of 512 Splats visible, 300 frames in 5.00 s, frame 16.67 ms mean 18.07
 ```
 
 60 fps held means a mean frame of 16.7 ms and no vblanks missed. The GPU time is the frame's whole span on the GPU
-(`viewer/perf.h`). The visible Splats are the mean over the period of those in the Chunks the frame can see: the
-drawing thread culls the Chunks every frame (`viewer/cull.h`). The sorts are those the drawing thread took in during
+(`viewer/perf.h`). The visible Splats are the mean over the period of those each frame drew: the Splats in the
+Chunks the drawing thread culled down to (`viewer/cull.h`) when it asked for the sort it drew, which may be a frame or
+two older than the frame while the camera moves. The sorts are those the drawing thread took in during
 the period, with their times on the workers: none while the camera is still, as the order only changes once it turns
 or sees other Chunks (`viewer/sort.h`).
 

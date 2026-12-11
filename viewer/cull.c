@@ -11,8 +11,9 @@ static const float frustum_margin = 1.0f;
 static const float frustum_margin = 1.3f;
 #endif
 
-// How far a box must lie past a plane to be culled, as a share of the sizes compared: float rounding in the Draw
-// records' positions and the shader's sums stays far below it, so a Chunk on a plane is kept.
+// How far a box must lie past a plane to be culled, as a share of the sizes compared, the eye's and the corner's
+// distances from the origin among them: float rounding in the Draw records' positions and the shader's sums, which
+// work from the origin (splat.vert), stays far below it, so a Chunk on a plane is kept however far out the Scene lies.
 static const float plane_slack = 1e-4f;
 
 enum {
@@ -34,9 +35,9 @@ static bool past(const Plane *plane, const ChunkBox *box, const float eye[3])
 	float size = fabsf(plane->offset);
 	for (uint32_t i = 0; i < 3; i++) {
 		const float n = plane->normal[i];
-		const float corner = (n >= 0.0f ? box->max[i] : box->min[i]) - eye[i];
-		most += n * corner;
-		size += fabsf(n * corner);
+		const float far_corner = n >= 0.0f ? box->max[i] : box->min[i];
+		most += n * (far_corner - eye[i]);
+		size += fabsf(n) * (fabsf(far_corner) + fabsf(eye[i]));
 	}
 	return most < -plane_slack * (size + 1e-3f);
 }
