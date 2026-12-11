@@ -12,6 +12,7 @@ from splatconv.quaternion import about, matrices, multiply
 from splatconv.render import render
 from splatconv.scene import Scene
 from splatconv.scene_file import DEFAULT_CHUNK_SIZE, read_scene_file, write_scene_file
+from splatconv.splat import read_splat
 
 # The turn that brings each axis a Source may call up to +Y, as a unit quaternion (w, x, y, z). A Y-down Source turns
 # 180° about Z, as superspl.at's viewer turns a trainer's .ply.
@@ -75,6 +76,11 @@ def drawable(scene: Scene) -> Scene:
     return scene.take(keep)
 
 
+def read_source(path: Path) -> Scene:
+    """Reads a Source: an antimatter15 .splat by its extension, else a training .ply."""
+    return read_splat(path) if Path(path).suffix.lower() == ".splat" else read_ply(path)
+
+
 def psnr(a: np.ndarray, b: np.ndarray) -> float:
     """Peak signal-to-noise ratio of two 8-bit frames, dB; infinite when they're the same."""
     mse = np.mean((a.astype(np.float64) - b.astype(np.float64)) ** 2)
@@ -113,7 +119,7 @@ def convert(source: Path, out: Path, up: str = DEFAULT_UP, rotate: tuple[float, 
     q = UP_TURNS[up]
     for axis, degrees in zip(np.eye(3), rotate):
         q = multiply(about(axis, degrees), q)
-    source_scene = read_ply(source)
+    source_scene = read_source(source)
     scene = drawable(source_scene)
     scene = in_morton_order(with_start_camera(turn(scene, q)))
     scene = replace(scene, background=np.asarray(background, np.float64))

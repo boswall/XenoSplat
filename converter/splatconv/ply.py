@@ -27,6 +27,14 @@ class SourceError(Exception):
     """A Source the converter can't read."""
 
 
+def unit_rotations(path: Path, rotations: np.ndarray) -> np.ndarray:
+    """A Source's rotations (N, 4) scaled to unit length; a zero rotation can't be, so it's refused."""
+    norms = np.linalg.norm(rotations, axis=1, keepdims=True)
+    if np.any(norms == 0):
+        raise SourceError(f"{path}: Splat {int(np.argmax(norms[:, 0] == 0))} has a zero rotation")
+    return rotations / norms
+
+
 def read_ply(path: Path) -> Scene:
     """Reads a training .ply: undoes logit opacity (or takes opacity_linear as it is), log scale and the SH base
     colour; drops higher SH bands."""
@@ -80,11 +88,7 @@ def read_ply(path: Path) -> Scene:
     def cols(*ns):
         return np.stack([v[n].astype(np.float64) for n in ns], axis=1)
 
-    rotations = cols("rot_0", "rot_1", "rot_2", "rot_3")
-    norms = np.linalg.norm(rotations, axis=1, keepdims=True)
-    if np.any(norms == 0):
-        raise SourceError(f"{path}: Splat {int(np.argmax(norms[:, 0] == 0))} has a zero rotation")
-    rotations /= norms
+    rotations = unit_rotations(path, cols("rot_0", "rot_1", "rot_2", "rot_3"))
     return Scene(
         positions=cols("x", "y", "z"),
         scales=np.exp(cols("scale_0", "scale_1", "scale_2")),

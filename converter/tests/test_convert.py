@@ -36,6 +36,24 @@ def _source(path, positions, rotations=None):
     return path
 
 
+def _splat_source(path, n, seed=1):
+    """A .splat Source of n Splats on a grid a metre apart, with random shapes, colours and rotations. Returns the path
+    and the values a reader should take from it: (positions, scales, rotations, colours, opacities)."""
+    rng = np.random.default_rng(seed)
+    positions = np.array([[i % 4, i // 4 % 4, i // 16] for i in range(n)], np.float32)
+    scales = np.exp(rng.uniform(np.log(0.01), np.log(0.3), size=(n, 3))).astype(np.float32)
+    rgba = rng.integers(0, 256, size=(n, 4), dtype=np.uint8)
+    rgba[:, 3] = rng.integers(2, 256, size=n)  # every Splat bright enough to draw
+    rotation = rng.integers(0, 256, size=(n, 4), dtype=np.uint8)
+    rotation[:, 0] = 255  # never a zero rotation
+    records = np.zeros(n, dtype=[("p", "<f4", 3), ("s", "<f4", 3), ("c", "u1", 4), ("r", "u1", 4)])
+    records["p"], records["s"], records["c"], records["r"] = positions, scales, rgba, rotation
+    path.write_bytes(records.tobytes())
+    q = (rotation - 128.0) / 128.0
+    return path, (positions, scales, q / np.linalg.norm(q, axis=1, keepdims=True), rgba[:, :3] / 255.0,
+                  rgba[:, 3] / 255.0)
+
+
 def _convert(tmp_path, source, *options):
     out = tmp_path / "out.xsplat"
     assert main(["convert", str(source), "-o", str(out), *options]) == 0
@@ -80,6 +98,26 @@ def test_rotate_turns_about_x_then_y_then_z_after_the_up_turn(tmp_path):
     scene = _convert(tmp_path, source, "--up", "+y", "--rotate", "90,90,0")
 
     np.testing.assert_allclose(scene.positions[0], [1.0, 0.0, 0.0], atol=1e-6)
+
+
+def test_a_splat_source_reads_back_within_the_scene_files_quantisation_steps(tmp_path):
+    source, (positions, scales, rotations, colours, opacities) = _splat_source(tmp_path / "s.splat", 40)
+
+    scene = _convert(tmp_path, source, "--up", "+y")
+
+    assert len(scene) == 40
+    # The Scene file reorders Splats; each lies within a step of its own grid point, a metre from any other.
+    rows = [int(np.argmin(np.linalg.norm(positions - p, axis=1))) for p in scene.positions]
+    assert sorted(rows) == list(range(40))
+    # Steps from FORMAT.md, one Chunk: position over the 3 m by 3 m by 2 m extent on 16 bits, log scale over its
+    # range on 8 bits, rotation within 2.5 degrees, colour and opacity exactly the .splat's bytes.
+    assert np.all(np.abs(scene.positions - positions[rows]) <= np.array([3, 3, 2]) / 65535 / 2 + 1e-5)
+    log_range = np.log(scales).max() - np.log(scales).min()
+    assert np.all(np.abs(np.log(scene.scales) - np.log(scales[rows])) <= log_range / 255 / 2 + 1e-5)
+    dots = np.clip(np.abs(np.sum(scene.rotations * rotations[rows], axis=1)), 0, 1)
+    assert np.all(np.degrees(2 * np.arccos(dots)) <= 2.5)
+    np.testing.assert_allclose(scene.colours, colours[rows], atol=1e-9)
+    np.testing.assert_allclose(scene.opacities, opacities[rows], atol=1e-9)
 
 
 def test_start_camera_looks_at_the_bounds_centre_from_outside_with_every_splat_in_view(tmp_path):
@@ -174,15 +212,17 @@ def test_splats_too_faint_to_draw_are_dropped_and_counted(tmp_path, capsys):
     assert "dropped 1 Splat too faint to draw" in capsys.readouterr().out
 
 
-# The PSNR floor (ticket 10): the cut-down real Source in assets/test/ must keep at least this much through the Scene
-# file's quantisation, measured as convert reports it, Reference renders from the Start camera before and after. As
-# built it keeps 60.2 dB; 12-bit positions give 59.5, 6-bit colours 55.1, and rotations missing their last bits 49.3.
-PSNR_FLOOR = 59.8
-REAL_SOURCE = Path(__file__).resolve().parents[2] / "assets" / "test" / "unicorn_top.ply"
+# The PSNR floors: each cut-down real Source in assets/test/ must keep at least this much through the Scene file's
+# quantisation, measured as convert reports it, Reference renders from the Start camera before and after.
+# unicorn_top.ply (ticket 10) keeps 60.2 dB as built; 12-bit positions give 59.5, 6-bit colours 55.1, and rotations
+# missing their last bits 49.3. bmx_top.splat (ticket 11) keeps 67.1: its colours and opacities are bytes already and
+# cost nothing, and its rotations cost the most; 12-bit positions give 60.2, 7-bit scales 62.6, 6-bit rotations 60.4.
+TEST_ASSETS = Path(__file__).resolve().parents[2] / "assets" / "test"
 
 
-def test_a_real_source_keeps_the_psnr_floor_through_quantisation(tmp_path, capsys):
-    assert main(["convert", str(REAL_SOURCE), "-o", str(tmp_path / "out.xsplat")]) == 0
+@pytest.mark.parametrize("source, floor", [("unicorn_top.ply", 59.8), ("bmx_top.splat", 66.7)])
+def test_a_real_source_keeps_the_psnr_floor_through_quantisation(tmp_path, capsys, source, floor):
+    assert main(["convert", str(TEST_ASSETS / source), "-o", str(tmp_path / "out.xsplat")]) == 0
 
     psnr = float(re.search(r"PSNR (\d+\.\d) dB", capsys.readouterr().out).group(1))
-    assert psnr >= PSNR_FLOOR
+    assert psnr >= floor

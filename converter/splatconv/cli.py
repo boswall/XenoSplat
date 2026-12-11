@@ -50,11 +50,13 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="splatconv", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
 
-    convert_command = commands.add_parser("convert", help="convert a Source (.ply) into a Scene file (.xsplat)")
-    convert_command.add_argument("source", help="the Source: a trainer's .ply")
+    convert_command = commands.add_parser("convert",
+                                          help="convert a Source (.ply or .splat) into a Scene file (.xsplat)")
+    convert_command.add_argument("source", help="the Source: a trainer's .ply, or an antimatter15 .splat")
     convert_command.add_argument("-o", "--out", required=True, help="the Scene file to write (.xsplat)")
     convert_command.add_argument("--up", choices=sorted(UP_TURNS), default=DEFAULT_UP,
-                      help=f"the Source's axis that points up (default {DEFAULT_UP}, as trainers write)")
+                      help=f"the Source's axis that points up (default {DEFAULT_UP}, as trainers and .splat files "
+                           "write)")
     convert_command.add_argument("--rotate", type=_floats(3), default=[0.0, 0.0, 0.0], metavar="X,Y,Z",
                       help="then turn it this many degrees about X, then Y, then Z")
     convert_command.add_argument("--background", type=_colour, default=[0.0, 0.0, 0.0], metavar="R,G,B",

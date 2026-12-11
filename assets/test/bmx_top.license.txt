@@ -1,0 +1,11 @@
+bmx_top.splat is cut from:
+
+Title: BMX Bicycle
+Author: Eric Cornwell (https://superspl.at/user?id=eecorn)
+Source: https://superspl.at/scene/607618bb
+License: CC Attribution 4.0 (http://creativecommons.org/licenses/by/4.0/)
+
+Changed from the original: downloaded as .splat (antimatter15's format, as superspl.at writes it), then kept only the
+6,000 Splats nearest the median position of the 6,000 with the smallest y (the top, as the original's y axis points
+down), in the original's order. Each kept 32-byte record is the original's, byte for byte. It is the converter's
+PSNR-floor test Source for .splat files (converter/tests/test_convert.py).
