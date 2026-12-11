@@ -28,3 +28,7 @@ time while it waits for the vblank (noted in `docs/console-runs.md`).
 
 The `bench` break (half an orbit) turned 180.000 degrees, ended 1.89 of its distance away, and failed "the Benchmark
 flew its whole orbit, back to the Start camera": `checks: 5 passed, 1 failed`, `exit: status 1`.
+
+**2026-12-11, after review (3d5b3fa).** A check run reads `bench.txt` only once it knows it isn't a Benchmark, and a
+Benchmark whose timing can't start fails a check. On the console, overlap with its `.pixels` and an empty `bench.txt`
+beside it logged "bench.txt is ignored: a check run isn't a Benchmark" and `checks: 58 passed, 0 failed`.
