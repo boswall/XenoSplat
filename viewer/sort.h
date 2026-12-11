@@ -117,8 +117,10 @@ struct Sorter {
 	float asked_forward[3];
 	uint32_t sorts;
 	uint32_t repeated;
-	// The workers' scratch: each Splat's 16-bit key, and two lists of indices for the radix sort's passes.
-	uint16_t *keys;
+	// The workers' scratch: two lists of indices for the radix sort's passes, and the 16-bit key of each Splat in them,
+	// at the same place, so that each pass reads its keys in order rather than all over.
+	uint32_t *keys;
+	uint32_t *spare_keys;
 	uint32_t *order;
 	uint32_t *spare;
 };

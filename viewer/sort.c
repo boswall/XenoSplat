@@ -18,6 +18,8 @@ enum {
 	RADIX_BITS = 8,
 	// A Draw record as AltiVec moves it, 16 bytes a vector.
 	RECORD_VECTORS = DRAW_RECORD_BYTES / 16,
+	// How many records ahead the copy fetches into the cache.
+	PREFETCH_AHEAD = 8,
 };
 
 _Static_assert(DRAW_RECORD_BYTES % 16 == 0, "a Draw record is whole vectors");
@@ -122,48 +124,89 @@ static void list_splats(const Sorter *sorter, uint32_t lo, uint32_t hi, uint32_t
 	}
 }
 
-// The 16-bit keys of the Splats at places lo to hi of list, farthest first: 0 for the farthest depth along forward any
-// visible Splat can have, 65535 for the nearest, so that sorting the keys up gives back to front. Equal depths give
-// equal keys, which the radix sort keeps in the file's order, as the Reference renderer does.
-static void make_keys(Sorter *sorter, const uint32_t *list, uint32_t lo, uint32_t hi)
+// The keys of the Splats at places lo to hi of list into the same places of keys, farthest first: 0 for the farthest
+// depth along forward any visible Splat can have, 65535 for the nearest, so that sorting the keys up gives back to
+// front. Equal depths give equal keys, which the radix sort keeps in the file's order, as the Reference renderer does.
+//
+// Four at a time in AltiVec, each group's positions turned from four records into x, y and z vectors, and the keys
+// stored as vectors: a float made an integer on the scalar side goes through memory, and reading it back at once
+// stalls the in-order core (a load-hit-store). The few at either end of the slice go one at a time, by the same fused
+// sums, so that one depth gives one key whichever way it's reached.
+static void make_keys(Sorter *sorter, const uint32_t *list, uint32_t *keys, uint32_t lo, uint32_t hi)
 {
 	const float range = sorter->farthest - sorter->nearest;
 	const float scale = range > 0.0f ? (float)((1 << KEY_BITS) - 1) / range : 0.0f;
-	for (uint32_t i = lo; i < hi; i++) {
-		const uint32_t s = list[i];
-		float position[3];
-		memcpy(position, sorter->records + s * DRAW_RECORD_WORDS + DRAW_POSITION_OFFSET / 4, sizeof position);
-		const float depth = dot3(sorter->forward, position);
 #ifdef VIEWER_BREAK_SORT
-		// Broken on purpose: front to back.
-		const float key = (depth - sorter->nearest) * scale;
+	// Broken on purpose: front to back.
+	const float key_times = scale;
+	const float key_plus = -sorter->nearest * scale;
 #else
-		const float key = (sorter->farthest - depth) * scale;
+	const float key_times = -scale;
+	const float key_plus = sorter->farthest * scale;
 #endif
-		sorter->keys[s] = (uint16_t)fminf(fmaxf(key, 0.0f), (float)((1 << KEY_BITS) - 1));
+	const float most = (float)((1 << KEY_BITS) - 1);
+	const float *const forward = sorter->forward;
+	uint32_t i = lo;
+	const uint32_t vector_end = hi & ~3u;
+	for (; i < hi && (i & 3u); i++) {
+		const float *const p = (const float *)(sorter->records + list[i] * DRAW_RECORD_WORDS + DRAW_POSITION_OFFSET / 4);
+		const float depth = fmaf(forward[2], p[2], fmaf(forward[1], p[1], forward[0] * p[0]));
+		keys[i] = (uint32_t)fminf(fmaxf(fmaf(depth, key_times, key_plus), 0.0f), most);
+	}
+	const __vector float fx = { forward[0], forward[0], forward[0], forward[0] };
+	const __vector float fy = { forward[1], forward[1], forward[1], forward[1] };
+	const __vector float fz = { forward[2], forward[2], forward[2], forward[2] };
+	const __vector float times = { key_times, key_times, key_times, key_times };
+	const __vector float plus = { key_plus, key_plus, key_plus, key_plus };
+	const __vector float zero = { 0.0f, 0.0f, 0.0f, 0.0f };
+	const __vector float top = { most, most, most, most };
+	const __vector float *const records = (const __vector float *)sorter->records;
+	for (; i < vector_end; i += 4) {
+		// Each record's first vector: x, y, z, then the scale's first two halves.
+		const __vector float r0 = vec_ld(0, records + list[i] * RECORD_VECTORS);
+		const __vector float r1 = vec_ld(0, records + list[i + 1] * RECORD_VECTORS);
+		const __vector float r2 = vec_ld(0, records + list[i + 2] * RECORD_VECTORS);
+		const __vector float r3 = vec_ld(0, records + list[i + 3] * RECORD_VECTORS);
+		const __vector float t0 = vec_mergeh(r0, r2);
+		const __vector float t1 = vec_mergeh(r1, r3);
+		const __vector float t2 = vec_mergel(r0, r2);
+		const __vector float t3 = vec_mergel(r1, r3);
+		const __vector float x = vec_mergeh(t0, t1);
+		const __vector float y = vec_mergel(t0, t1);
+		const __vector float z = vec_mergeh(t2, t3);
+		const __vector float depth = vec_madd(fz, z, vec_madd(fy, y, vec_madd(fx, x, zero)));
+		const __vector float key = vec_min(vec_max(vec_madd(depth, times, plus), zero), top);
+		vec_st(vec_ctu(key, 0), 0, keys + i);
+	}
+	for (; i < hi; i++) {
+		const float *const p = (const float *)(sorter->records + list[i] * DRAW_RECORD_WORDS + DRAW_POSITION_OFFSET / 4);
+		const float depth = fmaf(forward[2], p[2], fmaf(forward[1], p[1], forward[0] * p[0]));
+		keys[i] = (uint32_t)fminf(fmaxf(fmaf(depth, key_times, key_plus), 0.0f), most);
 	}
 }
 
-// The digit of splat's key at shift.
-static uint32_t digit_of(const Sorter *sorter, uint32_t splat, uint32_t shift)
-{
-	return (uint32_t)(sorter->keys[splat] >> shift) & (SORT_RADIX - 1);
-}
-
-// This worker's count of each digit, at shift, among the Splats at places lo to hi of list.
-static void count_digits(Sorter *sorter, SortWorker *worker, const uint32_t *list, uint32_t lo, uint32_t hi,
-	uint32_t shift)
+// This worker's count of each digit, at shift, among the keys at places lo to hi. A run of one digit is counted in a
+// register and stored once: neighbouring Splats have near depths, so runs are common, and adding to the count just
+// stored stalls the in-order core (a load-hit-store).
+static void count_digits(SortWorker *worker, const uint32_t *keys, uint32_t lo, uint32_t hi, uint32_t shift)
 {
 	memset(worker->digits, 0, sizeof worker->digits);
-	for (uint32_t i = lo; i < hi; i++)
-		worker->digits[digit_of(sorter, list[i], shift)]++;
+	uint32_t i = lo;
+	while (i < hi) {
+		const uint32_t digit = keys[i] >> shift & (SORT_RADIX - 1);
+		uint32_t run = 1;
+		for (i++; i < hi && (keys[i] >> shift & (SORT_RADIX - 1)) == digit; i++)
+			run++;
+		worker->digits[digit] += run;
+	}
 }
 
-// One stable pass of the radix sort for this worker's slice, lo to hi of from, once every worker has counted its
-// digits: each Splat goes to its digit's place in to, after every smaller digit's Splats, and after its own digit's
-// Splats from the slices before this one, which come earlier in the file's order.
-static void place_digits(const Sorter *sorter, const SortWorker *worker, const uint32_t *from, uint32_t *to,
-	uint32_t lo, uint32_t hi, uint32_t shift)
+// One stable pass of the radix sort for this worker's slice, lo to hi of from and its keys, once every worker has
+// counted its digits: each Splat goes to its digit's place in to, after every smaller digit's Splats, and after its own
+// digit's Splats from the slices before this one, which come earlier in the file's order. Its key goes with it to the
+// same place of to_keys, unless that's NULL. A run of one digit keeps its place in a register, as count_digits does.
+static void place_digits(const Sorter *sorter, const SortWorker *worker, const uint32_t *from,
+	const uint32_t *from_keys, uint32_t *to, uint32_t *to_keys, uint32_t lo, uint32_t hi, uint32_t shift)
 {
 	uint32_t places[SORT_RADIX];
 	uint32_t total = 0;
@@ -184,21 +227,34 @@ static void place_digits(const Sorter *sorter, const SortWorker *worker, const u
 		places[digit] = total + before;
 		total += all;
 	}
-	for (uint32_t i = lo; i < hi; i++) {
-		const uint32_t s = from[i];
-		to[places[digit_of(sorter, s, shift)]++] = s;
+	uint32_t i = lo;
+	while (i < hi) {
+		const uint32_t digit = from_keys[i] >> shift & (SORT_RADIX - 1);
+		uint32_t place = places[digit];
+		do {
+			to[place] = from[i];
+			if (to_keys)
+				to_keys[place] = from_keys[i];
+			place++;
+			i++;
+		} while (i < hi && (from_keys[i] >> shift & (SORT_RADIX - 1)) == digit);
+		places[digit] = place;
 	}
 }
 
 // The records of the Splats at places lo to hi of the sorted order into the same places of the buffer being filled, a
 // vector store at a time to 16-byte aligned GPU memory, which write-combined memory takes (xsdk docs/PITFALLS.md); then
-// a barrier, so the stores have landed before done is posted.
+// a barrier, so the stores have landed before done is posted. The order jumps about the records, so each is fetched
+// into the cache PREFETCH_AHEAD records before it's copied.
 static void copy_records(Sorter *sorter, uint32_t lo, uint32_t hi)
 {
 	const Quad *const in = (const Quad *)sorter->records;
 	Quad *const out = (Quad *)(uintptr_t)sorter->buffers[sorter->filling];
+	const uint32_t *const order = sorter->order;
 	for (uint32_t i = lo; i < hi; i++) {
-		const Quad *const record = in + sorter->order[i] * RECORD_VECTORS;
+		if (i + PREFETCH_AHEAD < hi)
+			__builtin_prefetch(in + order[i + PREFETCH_AHEAD] * RECORD_VECTORS);
+		const Quad *const record = in + order[i] * RECORD_VECTORS;
 		for (uint32_t v = 0; v < RECORD_VECTORS; v++)
 			vec_st(vec_ld(0, record + v), 0, out + i * RECORD_VECTORS + v);
 	}
@@ -233,14 +289,15 @@ static void sort_slice(Sorter *sorter, SortWorker *worker)
 		perf_now_us(&sorter->start_us);
 	}
 	list_splats(sorter, lo, hi, sorter->order);
-	make_keys(sorter, sorter->order, lo, hi);
-	count_digits(sorter, worker, sorter->order, lo, hi, 0);
+	make_keys(sorter, sorter->order, sorter->keys, lo, hi);
+	count_digits(worker, sorter->keys, lo, hi, 0);
 	together(sorter, worker);
-	place_digits(sorter, worker, sorter->order, sorter->spare, lo, hi, 0);
+	place_digits(sorter, worker, sorter->order, sorter->keys, sorter->spare, sorter->spare_keys, lo, hi, 0);
 	together(sorter, worker);
-	count_digits(sorter, worker, sorter->spare, lo, hi, RADIX_BITS);
+	count_digits(worker, sorter->spare_keys, lo, hi, RADIX_BITS);
 	together(sorter, worker);
-	place_digits(sorter, worker, sorter->spare, sorter->order, lo, hi, RADIX_BITS);
+	// The last pass's keys aren't needed after it.
+	place_digits(sorter, worker, sorter->spare, sorter->spare_keys, sorter->order, NULL, lo, hi, RADIX_BITS);
 	together(sorter, worker);
 	if (worker->index == 0) {
 		sorter->sorted_us = sorter->start_us;
@@ -298,15 +355,18 @@ NTSTATUS sorter_open(Sorter *sorter, const uint32_t *records, uint32_t count, co
 	// build leaves partly unwritten still names Splats there are.
 	const size_t n = count ? count : 1;
 	const size_t chunks = chunk_count ? chunk_count : 1;
-	sorter->keys = calloc(n, sizeof *sorter->keys);
+	// The keys are stored a vector at a time: 16-byte aligned, a whole number of vectors.
+	const size_t key_bytes = (n * sizeof *sorter->keys + 15) / 16 * 16;
+	sorter->keys = aligned_alloc(16, key_bytes);
+	sorter->spare_keys = aligned_alloc(16, key_bytes);
 	sorter->order = calloc(n, sizeof *sorter->order);
 	sorter->spare = calloc(n, sizeof *sorter->spare);
 	sorter->visible = calloc(chunks, sizeof *sorter->visible);
 	sorter->asked_visible = calloc(chunks, sizeof *sorter->asked_visible);
 	sorter->job_chunks = calloc(chunks, sizeof *sorter->job_chunks);
 	sorter->job_starts = calloc(chunks + 1, sizeof *sorter->job_starts);
-	if (!sorter->keys || !sorter->order || !sorter->spare || !sorter->visible || !sorter->asked_visible ||
-		!sorter->job_chunks || !sorter->job_starts) {
+	if (!sorter->keys || !sorter->spare_keys || !sorter->order || !sorter->spare || !sorter->visible ||
+		!sorter->asked_visible || !sorter->job_chunks || !sorter->job_starts) {
 		xsdk_log_write("splat: the sort's scratch for %u Splats in %u Chunks couldn't be had: 0x%08X",
 			(unsigned)count, (unsigned)chunk_count, (unsigned)STATUS_NO_MEMORY);
 		return STATUS_NO_MEMORY;
@@ -554,6 +614,7 @@ SortCounts sorter_close(Sorter *sorter)
 		destroy_semaphore(&sorter->done, "done");
 	sorter->done_made = false;
 	free(sorter->keys);
+	free(sorter->spare_keys);
 	free(sorter->order);
 	free(sorter->spare);
 	free(sorter->visible);
@@ -561,6 +622,7 @@ SortCounts sorter_close(Sorter *sorter)
 	free(sorter->job_chunks);
 	free(sorter->job_starts);
 	sorter->keys = NULL;
+	sorter->spare_keys = NULL;
 	sorter->order = NULL;
 	sorter->spare = NULL;
 	sorter->visible = NULL;
