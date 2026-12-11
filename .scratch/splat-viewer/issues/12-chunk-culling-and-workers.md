@@ -45,3 +45,8 @@ Four workers sort 2.8 times as fast (median 37.15 to 13.15 ms) and copy 2.6 time
 took in 1734 sorts instead of 600: a new order almost every frame. One worker matches ticket 13's single-thread sort
 (37.23 ms), so the new path costs nothing at one worker. BMX's orbit keeps the whole Scene in view, so culling drops
 nothing there; the sort, at 13 ms, is still above the GPU's 6 ms (ticket 14).
+
+**2026-12-11, after review (46d829e).** A semaphore that fails during a sort marks it stuck, and closing leaves what a
+thread may still wait on; the cull's slack grows with distance from the origin. On the console, overlap passed
+(`checks: 58 passed, 0 failed`) and surround passed with 256 of 512 Splats visible and 121 sorts while turning, none
+over a drawn buffer or repeated (`checks: 95 passed, 0 failed`).
