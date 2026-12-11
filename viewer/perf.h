@@ -1,5 +1,6 @@
 // Timing for free flight: a perf: line every PERF_PERIOD_S seconds with the Splat count, the frame time, the GPU time,
-// and the sorts taken in, with their sort and copy times.
+// and the sorts taken in, with their sort and copy times. For a Benchmark (bench.h): no perf: lines, but every frame's
+// and every sort's times kept, and one bench: line at the end with the min, median and p99 of each.
 //
 // The frame time runs from one xsdk_present_begin to the next, so at 60 fps it sits at 16.7 ms, and the vblanks missed
 // say whether it held. The GPU time runs from the GPU's clock once it has gone idle before a frame's draws to its clock
@@ -42,13 +43,26 @@ typedef struct {
 	PerfTally sort_us;
 	PerfTally copy_us;
 	uint32_t missed_at_start;
+	// A Benchmark's samples, while recording: frame times and sort and copy times in microseconds, GPU times in the
+	// GPU's clock ticks, room for capacity of each. NULL in free flight.
+	uint32_t *samples;
+	uint32_t capacity;
+	bool recording;
+	uint32_t frames;
+	uint32_t gpus;
+	uint32_t sorts;
+	// Samples with no room left: none should be.
+	uint32_t dropped;
+	uint64_t bench_start_us;
+	uint32_t bench_missed_at_start;
 } Perf;
 
 // Microseconds on the monotonic clock into us; false, logged the first time, if clock_gettime fails.
 bool perf_now_us(uint64_t *us);
 
-// Takes GPU memory for the clocks; the GPU open. Failures are logged with their status.
-NTSTATUS perf_open(Perf *perf, uint32_t splat_count);
+// Takes GPU memory for the clocks; the GPU open. With bench_frames, a Benchmark's: no perf: lines, and room for that
+// many frames' samples. Failures are logged with their status.
+NTSTATUS perf_open(Perf *perf, uint32_t splat_count, uint32_t bench_frames);
 // After xsdk_present_begin, before the frame's draws: counts the frame, reads back a finished frame's GPU time, queues
 // the GPU's clock, and logs a perf: line once a period has passed.
 void perf_frame_start(Perf *perf, uint32_t frame);
@@ -56,7 +70,10 @@ void perf_frame_start(Perf *perf, uint32_t frame);
 void perf_frame_end(Perf *perf, uint32_t frame);
 // A sort the drawing thread took in this frame, with its times on the worker.
 void perf_sorted(Perf *perf, uint64_t sort_us, uint64_t copy_us);
-// Frees the clocks once the GPU is done with them.
+// Ends a Benchmark's recording after the frame just ended: waits for the frames' GPU times still on their way, then logs
+// the bench: line, with visible of the Splats drawn. Nothing is recorded after it.
+void perf_bench_end(Perf *perf, uint32_t visible);
+// Frees the clocks once the GPU is done with them, and a Benchmark's samples.
 void perf_close(Perf *perf);
 
 #endif

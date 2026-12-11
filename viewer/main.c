@@ -1,8 +1,9 @@
 // splat: the Gaussian splat viewer. It loads the Scene named by scene.txt, or else the only .xsplat beside it, and
 // draws its Splats as instanced quads, blended back to front with premultiplied alpha over the Scene's background. With
 // an expected-pixels file beside the Scene file (the Scene file's name with .pixels for .xsplat) it draws from that
-// file's camera and checks its pixels; otherwise it draws from the Start camera. It runs until Back, or until the title
-// is left through the Guide's Xbox Home.
+// file's camera and checks its pixels. Otherwise, with bench.txt beside it, it runs a Benchmark: a fixed orbit from the
+// Start camera, timed, ending in one bench: line (bench.h); and without, the pad flies the camera from the Start camera.
+// It runs until Back, or until the title is left through the Guide's Xbox Home.
 //
 // A Scene that can't be found, read or drawn logs one FAIL line with the reason and status, and shows a plain error
 // screen saying so until Back; the title checks that screen's pixels as it checks a Scene's.
@@ -17,6 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "bench.h"
 #include "build_info.h"
 #include "camera.h"
 #include "files.h"
@@ -53,6 +55,10 @@ enum {
 	RECORDS_OFFSET = 256,
 	BUFFER_ALIGN = 256,
 	SCENE_TXT_BYTES = 1024,
+	BENCH_TXT_BYTES = 1024,
+	// The display's refresh, frames a second: a Benchmark keeps room for this many frames a second of its orbit, and
+	// a second over.
+	REFRESH_HZ = 60,
 	MAX_TOLERANCE = 255,
 	// A load failure as its FAIL line names it: what failed, the reason and the status.
 	ERROR_BYTES = FILES_NAME_BYTES + SCENE_REASON_BYTES + 64,
@@ -94,6 +100,10 @@ static const float crossing_seconds = 8.0f;
 static const float max_step_s = 0.1f;
 // The camera's right axis may lean this far from level before it counts as a roll (float rounding is far below it).
 static const float max_level_error = 1e-5f;
+// A Benchmark's eye must turn a whole turn about the target, and end this close to the Start camera's eye, as a share of
+// its distance from the target.
+static const float orbit_turn_error = 1e-3f;
+static const float orbit_end_error = 1e-3f;
 
 // The vertex shader's inputs (splat.vert). Each element goes to the input whose location has its usage: 0 POSITION,
 // 1 COLOR, 2 TEXCOORD, 3 TEXCOORD1, 4 TEXCOORD2 (xenos-toolchain/docs/xsc.md, "Interface conventions"). The corner is
@@ -133,6 +143,8 @@ typedef struct {
 	uint8_t *pixels_data;
 	ExpectedPixels expected;
 	bool checking;
+	// A Benchmark's seconds, from bench.txt; 0 for none.
+	uint32_t bench_seconds;
 	// The camera the launch opens at: the Start camera, or a check run's.
 	Camera camera;
 	// Free flight's speed at full stick, metres a second.
@@ -283,6 +295,31 @@ static bool load_expected_pixels(Launch *launch)
 	return true;
 }
 
+// bench.txt beside the title makes a run that isn't a check run a Benchmark, of the seconds it gives.
+static bool load_bench(Launch *launch)
+{
+	uint8_t *text;
+	uint32_t bytes;
+	const NTSTATUS status = files_read("bench.txt", BENCH_TXT_BYTES, &text, &bytes);
+	if (status == STATUS_OBJECT_NAME_NOT_FOUND)
+		return true;
+	if (!NT_SUCCESS(status))
+		return load_failed(launch, "bench.txt read", read_failure(status), status);
+	if (launch->checking) {
+		free(text);
+		xsdk_log_write("splat: bench.txt is ignored: a check run isn't a Benchmark");
+		return true;
+	}
+	char reason[BENCH_REASON_BYTES];
+	const bool parsed = bench_parse(text, bytes, &launch->bench_seconds, reason);
+	free(text);
+	if (!parsed)
+		return load_failed(launch, "bench.txt gives the Benchmark's seconds", reason, file_corrupt_status);
+	xsdk_log_write("splat: a Benchmark: %u s round the Start camera's target, in to %.0f%% of its distance and out",
+		(unsigned)launch->bench_seconds, (double)(BENCH_CLOSEST_SHARE * 100.0f));
+	return true;
+}
+
 // The Draw records into CPU memory, in the Scene file's order, and the corners into GPU memory, which takes volatile
 // 32-bit stores (xsdk docs/PITFALLS.md), with room after them for the two instance buffers; then the sort's worker.
 static bool upload(Launch *launch, Sorter *sorter)
@@ -324,7 +361,7 @@ static bool upload(Launch *launch, Sorter *sorter)
 // Loads what this launch draws. False, with the failure logged as a FAIL, if it can't draw the Scene.
 static bool prepare(Launch *launch, Sorter *sorter)
 {
-	if (!load_scene(launch) || !load_expected_pixels(launch))
+	if (!load_scene(launch) || !load_expected_pixels(launch) || !load_bench(launch))
 		return false;
 	const Scene *const scene = &launch->scene;
 	launch->background_argb =
@@ -336,8 +373,9 @@ static bool prepare(Launch *launch, Sorter *sorter)
 			.width = FRAME_WIDTH, .height = FRAME_HEIGHT };
 		memcpy(launch->camera.eye, scene->start_position, sizeof launch->camera.eye);
 		memcpy(launch->camera.target, scene->start_target, sizeof launch->camera.target);
-		xsdk_log_write("splat: free flight from the Start camera: planes %.4f to %.1f m, %.2f m/s",
-			(double)launch->camera.near, (double)launch->camera.far, (double)launch->speed);
+		xsdk_log_write("splat: %s from the Start camera: planes %.4f to %.1f m, %.2f m/s",
+			launch->bench_seconds ? "a Benchmark" : "free flight", (double)launch->camera.near,
+			(double)launch->camera.far, (double)launch->speed);
 	}
 	float constants[CAMERA_CONSTANT_GROUPS * 4];
 	if (!camera_constants(&launch->camera, constants))
@@ -432,6 +470,35 @@ static void check_flight(const Flight *flight, float most_lean)
 	check("the camera never rolled", most_lean <= max_level_error);
 }
 
+// What a Benchmark's frames drew: the angle the eye turned about the target, summed frame to frame, and the last
+// orbit frame's camera; whether the orbit ran to its end before Back.
+typedef struct {
+	float turned;
+	Camera last;
+	bool ended;
+} Orbit;
+
+// The Benchmark's checks, once Back ends it: its frames flew the whole orbit, from the angles the drawn cameras turned,
+// not from the orbit's own arithmetic, and the camera never rolled.
+static void check_orbit(const Orbit *orbit, const Camera *start, float most_lean)
+{
+	const float whole_turn = 2.0f * 3.14159265f;
+	float apart = 0.0f;
+	float distance = 0.0f;
+	for (int i = 0; i < 3; i++) {
+		apart += (orbit->last.eye[i] - start->eye[i]) * (orbit->last.eye[i] - start->eye[i]);
+		distance += (start->eye[i] - start->target[i]) * (start->eye[i] - start->target[i]);
+	}
+	apart = sqrtf(apart / distance);
+	xsdk_log_write("splat: the Benchmark's eye turned %.3f degrees about the target and ended %.2e of its distance from "
+				   "the Start camera's; the right axis leaned %.2e at most",
+		(double)flight_degrees(orbit->turned), (double)apart, (double)most_lean);
+	check("the Benchmark flew its whole orbit, back to the Start camera",
+		orbit->ended && fabsf(fabsf(orbit->turned) - whole_turn) <= orbit_turn_error * whole_turn &&
+			apart <= orbit_end_error);
+	check("the camera never rolled", most_lean <= max_level_error);
+}
+
 // Draws the Scene from the flight's camera, or the error screen if it can't be drawn, until Back, with the build's
 // label once text is open, and timed if perf isn't NULL. A check run checks frame 1, and again each frame Start returns
 // to its camera. Returns whether frame 1 was drawn and, in a check run or on the error screen, checked.
@@ -451,6 +518,10 @@ static bool draw_until_back(const Launch *launch, Sorter *sorter, const XsdkShad
 	float most_lean = 0.0f;
 	uint64_t last_us = 0;
 	bool checked = false;
+	// A Benchmark's orbit, timed from its first frame; the camera stays at the orbit's end once it's flown.
+	const bool bench = launch->bench_seconds && !launch->error[0];
+	Orbit orbit = { .last = launch->camera };
+	uint64_t orbit_start_us = 0;
 	for (uint32_t frame = 0;; frame++) {
 		INPUT_STATE input = { 0 };
 		const bool pad_read = XamInputGetState(0, 0, &input) == ERROR_SUCCESS;
@@ -459,12 +530,30 @@ static bool draw_until_back(const Launch *launch, Sorter *sorter, const XsdkShad
 		const float flown = flight.flown;
 		const float turned = flight.turned;
 		const float step = frame_step(&last_us);
-		const bool returned = pad_read && !launch->error[0] && flight_update(&flight, &input.gamepad, step);
+		// A Benchmark doesn't follow the pad, Back aside.
+		const bool returned =
+			pad_read && !launch->error[0] && !bench && flight_update(&flight, &input.gamepad, step);
 		if (returned)
 			xsdk_log_write("splat: Start, after flying %.3f m and turning %.1f degrees", (double)flown,
 				(double)flight_degrees(turned));
 		Camera camera;
 		flight_camera(&flight, &camera);
+		// The orbit's last frame is the one that reaches its end; the bench: line follows it.
+		bool orbit_ends = false;
+		if (bench && !orbit.ended) {
+			uint64_t now_us = orbit_start_us;
+			if (!perf_now_us(&now_us) && frame == 0)
+				now_us = 0;
+			if (frame == 0)
+				orbit_start_us = now_us;
+			const float share = (float)(now_us - orbit_start_us) / (1e6f * (float)launch->bench_seconds);
+			orbit_ends = share >= 1.0f;
+			bench_orbit(&launch->camera, orbit_ends ? 1.0f : share, &camera);
+			orbit.turned += bench_turn(&orbit.last, &camera);
+			orbit.last = camera;
+		} else if (bench) {
+			camera = orbit.last;
+		}
 		// Pitch stops short of straight up and down, so the camera can always be drawn from; if it couldn't, the last
 		// constants stay. constants[1] is the view's right axis's y: 0 while the camera stays level.
 		if (!camera_constants(&camera, constants))
@@ -502,6 +591,12 @@ static bool draw_until_back(const Launch *launch, Sorter *sorter, const XsdkShad
 			launch->error[0] ? ERROR_BACKGROUND_ARGB : launch->background_argb);
 		if (perf)
 			perf_frame_end(perf, frame);
+		if (orbit_ends) {
+			orbit.ended = true;
+			// Every Splat is drawn every frame until Chunks are culled.
+			if (perf)
+				perf_bench_end(perf, launch->splat_count);
+		}
 		if (frame == 1 && launch->error[0])
 			checked = check_error_screen(address);
 		else if (check_now && frame == 1)
@@ -510,7 +605,9 @@ static bool draw_until_back(const Launch *launch, Sorter *sorter, const XsdkShad
 			check_frame(launch, address, "after Start, ");
 		xsdk_present_end();
 	}
-	if (!launch->error[0])
+	if (bench)
+		check_orbit(&orbit, &launch->camera, most_lean);
+	else if (!launch->error[0])
 		check_flight(&flight, most_lean);
 	return checked;
 }
@@ -567,12 +664,16 @@ int main(void)
 	const bool text = NT_SUCCESS(status);
 	if (!text)
 		xsdk_log_write("splat: xsdk_text_open failed: 0x%08X", (unsigned)status);
-	// Free flight is timed; a check run or the error screen isn't.
+	// Free flight and a Benchmark are timed; a check run or the error screen isn't. A Benchmark keeps room for every
+	// frame of its orbit.
 	static Perf perf;
 	bool timed = false;
 	if (drawable && !launch.checking) {
-		timed = NT_SUCCESS(perf_open(&perf, launch.splat_count));
-		if (timed)
+		const uint32_t bench_frames = launch.bench_seconds ? (launch.bench_seconds + 1) * REFRESH_HZ : 0;
+		timed = NT_SUCCESS(perf_open(&perf, launch.splat_count, bench_frames));
+		if (timed && bench_frames)
+			xsdk_log_write("splat: a Benchmark, one bench: line at its end");
+		else if (timed)
 			xsdk_log_write("splat: free flight, a perf: line every %u s", (unsigned)PERF_PERIOD_S);
 	}
 	uint32_t width = 0;

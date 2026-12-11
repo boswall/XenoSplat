@@ -4,7 +4,7 @@
 
 **Blocked by:** 08, 09
 
-**Status:** open
+**Status:** claimed
 
 - [ ] Two Benchmarks of the same Scene give `bench:` lines whose medians agree within a few percent
 - [ ] The `bench:` line's format is documented in `docs/console-runs.md`

@@ -1,6 +1,8 @@
 #include "perf.h"
 
 #include <errno.h>
+#include <math.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -14,6 +16,12 @@ enum {
 	SLOT_WORDS = 2 * CLOCK_STRIDE_WORDS,
 	CLOCKS_BYTES = PERF_SLOTS * SLOT_WORDS * 4,
 	FENCE_TIMEOUT_MS = 1000,
+	// A Benchmark's four measures, each with room for capacity samples, one after another.
+	SAMPLE_FRAME = 0,
+	SAMPLE_GPU = 1,
+	SAMPLE_SORT = 2,
+	SAMPLE_COPY = 3,
+	SAMPLE_KINDS = 4,
 };
 
 // The GPU's clock, 498.75 ticks a microsecond (xsdk include/xsdk/gpu.h).
@@ -63,10 +71,33 @@ static double mean(const PerfTally *tally)
 	return tally->count ? (double)tally->total / tally->count : 0.0;
 }
 
-NTSTATUS perf_open(Perf *perf, uint32_t splat_count)
+// Keeps one sample of a measure while a Benchmark records; *count is that measure's samples so far.
+static void record(Perf *perf, uint32_t kind, uint32_t *count, uint64_t value)
+{
+	if (!perf->recording)
+		return;
+	if (*count >= perf->capacity) {
+		perf->dropped++;
+		return;
+	}
+	perf->samples[kind * perf->capacity + (*count)++] = value > UINT32_MAX ? UINT32_MAX : (uint32_t)value;
+}
+
+NTSTATUS perf_open(Perf *perf, uint32_t splat_count, uint32_t bench_frames)
 {
 	memset(perf, 0, sizeof *perf);
 	perf->splat_count = splat_count;
+	if (bench_frames) {
+		const size_t bytes = (size_t)SAMPLE_KINDS * bench_frames * sizeof *perf->samples;
+		perf->samples = malloc(bytes);
+		if (!perf->samples) {
+			xsdk_log_write("splat: malloc of %u bytes for the Benchmark's samples failed: 0x%08X", (unsigned)bytes,
+				(unsigned)STATUS_NO_MEMORY);
+			return STATUS_NO_MEMORY;
+		}
+		perf->capacity = bench_frames;
+		perf->recording = true;
+	}
 	perf->clocks = xsdk_gpu_alloc(CLOCKS_BYTES);
 	if (!perf->clocks) {
 		xsdk_log_write("splat: xsdk_gpu_alloc of %u bytes for the clocks failed: 0x%08X", (unsigned)CLOCKS_BYTES,
@@ -96,6 +127,7 @@ static void collect(Perf *perf, uint32_t slot)
 	const uint64_t start = xsdk_gpu_clock_value(words);
 	const uint64_t end = xsdk_gpu_clock_value(words + CLOCK_STRIDE_WORDS);
 	tally(&perf->gpu_ticks, end - start);
+	record(perf, SAMPLE_GPU, &perf->gpus, end - start);
 }
 
 static void log_period(const Perf *perf, uint64_t now)
@@ -117,6 +149,9 @@ void perf_sorted(Perf *perf, uint64_t sort_us, uint64_t copy_us)
 {
 	tally(&perf->sort_us, sort_us);
 	tally(&perf->copy_us, copy_us);
+	uint32_t copies = perf->sorts;
+	record(perf, SAMPLE_SORT, &perf->sorts, sort_us);
+	record(perf, SAMPLE_COPY, &copies, copy_us);
 }
 
 void perf_frame_start(Perf *perf, uint32_t frame)
@@ -126,13 +161,16 @@ void perf_frame_start(Perf *perf, uint32_t frame)
 		now = perf->last_begin_us;
 	if (frame == 0) {
 		start_period(perf, now);
+		perf->bench_start_us = now;
+		perf->bench_missed_at_start = perf->missed_at_start;
 	} else {
 		tally(&perf->frame_us, now - perf->last_begin_us);
+		record(perf, SAMPLE_FRAME, &perf->frames, now - perf->last_begin_us);
 	}
 	perf->last_begin_us = now;
 	const uint32_t slot = frame % PERF_SLOTS;
 	collect(perf, slot);
-	if (now - perf->period_start_us >= (uint64_t)PERF_PERIOD_S * 1000000) {
+	if (!perf->samples && now - perf->period_start_us >= (uint64_t)PERF_PERIOD_S * 1000000) {
 		log_period(perf, now);
 		start_period(perf, now);
 	}
@@ -147,8 +185,63 @@ void perf_frame_end(Perf *perf, uint32_t frame)
 	perf->pending[slot] = true;
 }
 
+static int compare_samples(const void *a, const void *b)
+{
+	const uint32_t x = *(const uint32_t *)a;
+	const uint32_t y = *(const uint32_t *)b;
+	return (x > y) - (x < y);
+}
+
+// A measure's min, median and p99 by nearest rank (the smallest sample at or above that share of them), each divided
+// by per_ms; all 0 for no samples. Sorts the samples.
+static void spread(uint32_t *samples, uint32_t count, double per_ms, double out[3])
+{
+	if (count == 0) {
+		out[0] = out[1] = out[2] = 0.0;
+		return;
+	}
+	qsort(samples, count, sizeof *samples, compare_samples);
+	const uint32_t median = (count + 1) / 2 - 1;
+	const uint32_t p99 = (uint32_t)ceil(0.99 * count) - 1;
+	out[0] = samples[0] / per_ms;
+	out[1] = samples[median] / per_ms;
+	out[2] = samples[p99] / per_ms;
+}
+
+void perf_bench_end(Perf *perf, uint32_t visible)
+{
+	if (!perf->recording)
+		return;
+	for (uint32_t slot = 0; slot < PERF_SLOTS; slot++)
+		collect(perf, slot);
+	perf->recording = false;
+	uint64_t now;
+	if (!perf_now_us(&now))
+		now = perf->last_begin_us;
+	if (perf->dropped)
+		xsdk_log_write("splat: %u of the Benchmark's samples had no room", (unsigned)perf->dropped);
+	double frame[3];
+	double gpu[3];
+	double sort[3];
+	double copy[3];
+	const uint32_t capacity = perf->capacity;
+	spread(perf->samples + SAMPLE_FRAME * capacity, perf->frames, 1000.0, frame);
+	spread(perf->samples + SAMPLE_GPU * capacity, perf->gpus, gpu_ticks_per_ms, gpu);
+	spread(perf->samples + SAMPLE_SORT * capacity, perf->sorts, 1000.0, sort);
+	spread(perf->samples + SAMPLE_COPY * capacity, perf->sorts, 1000.0, copy);
+	xsdk_log_write("bench: %u of %u Splats visible, %.2f s, %u frames, %u vblanks missed; min/median/p99: frame "
+				   "%.2f/%.2f/%.2f ms, GPU %.2f/%.2f/%.2f ms over %u frames, sort %.2f/%.2f/%.2f ms, copy %.2f/%.2f/%.2f "
+				   "ms over %u sorts",
+		(unsigned)visible, (unsigned)perf->splat_count, (double)(now - perf->bench_start_us) / 1e6,
+		(unsigned)perf->frames, (unsigned)(missed_vblanks() - perf->bench_missed_at_start), frame[0], frame[1],
+		frame[2], gpu[0], gpu[1], gpu[2], (unsigned)perf->gpus, sort[0], sort[1], sort[2], copy[0], copy[1], copy[2],
+		(unsigned)perf->sorts);
+}
+
 void perf_close(Perf *perf)
 {
+	free(perf->samples);
+	perf->samples = NULL;
 	if (!perf->clocks)
 		return;
 	const NTSTATUS status = xsdk_gpu_wait(xsdk_gpu_fence(), FENCE_TIMEOUT_MS);

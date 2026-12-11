@@ -18,9 +18,10 @@ project(splat C)
 #   still       a sort every frame, the camera still or not (the still-camera check fails)
 #   fence       one instance buffer, rewritten while it's drawn from (with many in free flight, the buffer check fails
 #               once turning has sorted a while)
+#   bench       the Benchmark's orbit turns only half way round (the whole-orbit check fails)
 set(VIEWER_BREAK "" CACHE STRING
-	"Break the viewer on purpose: a list of focal, heading, quaternion, dilation, start, pitch, roll, sort, follow, still and fence; empty for none")
-set(breaks focal heading quaternion dilation start pitch roll sort follow still fence)
+	"Break the viewer on purpose: a list of focal, heading, quaternion, dilation, start, pitch, roll, sort, follow, still, fence and bench; empty for none")
+set(breaks focal heading quaternion dilation start pitch roll sort follow still fence bench)
 foreach(break_name IN LISTS VIEWER_BREAK)
 	if(NOT break_name IN_LIST breaks)
 		message(FATAL_ERROR "VIEWER_BREAK=${VIEWER_BREAK}: ${break_name} isn't one of ${breaks}")
@@ -36,7 +37,7 @@ add_custom_target(build_info
 		"${CMAKE_CURRENT_SOURCE_DIR}/build_info.cmake"
 	BYPRODUCTS "${build_info}"
 	VERBATIM)
-add_executable(${title} main.c camera.c files.c flight.c perf.c pixels.c scene.c sort.c "${build_info}")
+add_executable(${title} main.c bench.c camera.c files.c flight.c perf.c pixels.c scene.c sort.c "${build_info}")
 add_dependencies(${title} build_info)
 target_include_directories(${title} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 set_target_properties(${title} PROPERTIES C_STANDARD 17 C_EXTENSIONS ON)

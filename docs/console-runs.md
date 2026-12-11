@@ -80,8 +80,8 @@ commit means the viewer's files had changed since it.
 Name the hard disk's folder each time: the USB stick may still hold an older copy of the title, and a launch of that
 one leaves no new log on `Hdd1` and nothing on the listener.
 
-Say anything else the run needs as well, such as "fly around for 10 seconds" or "leave it for the benchmark's 30
-seconds".
+Say anything else the run needs as well, such as "fly around for 10 seconds" or "leave it for the Benchmark's 30
+seconds, then press Back".
 
 ### 4. Read the result
 
@@ -120,11 +120,38 @@ perf: 12288 Splats, 300 frames in 5.00 s, frame 16.67 ms mean 16.70 ms max, GPU 
 (`viewer/perf.h`). The sorts are those the drawing thread took in during the period, with their times on the worker:
 none while the camera is still, as the order only changes once it turns (`viewer/sort.h`).
 
+## Benchmarks
+
+A `bench.txt` beside the title makes a run a Benchmark, unless an expected-pixels file makes it a check run. Its first
+line gives the seconds the Benchmark runs, a whole number from 1 to 600; empty, it runs 30. The camera turns once round
+the Start camera's target, starting and ending at the Start camera and always looking at the target; its distance eases
+in to half the Start camera's at the middle of the orbit and back out, so the run passes close to the Scene. It doesn't
+follow the pad. The title logs no `perf:` lines in a Benchmark, but every frame's times, and once the orbit ends, one
+line:
+
+```
+bench: 89693 of 89693 Splats visible, 30.02 s, 1801 frames, 0 vblanks missed; min/median/p99: frame 16.61/16.67/16.73 ms, GPU 5.02/8.10/12.40 ms over 1801 frames, sort 36.10/37.00/38.20 ms, copy 6.90/7.00/7.20 ms over 48 sorts
+```
+
+- `<visible> of <total> Splats visible`: those drawn, and the Scene's.
+- The seconds and frames the orbit took, and the vblanks missed during it: none means 60 fps held throughout.
+- Each measure's smallest, median and 99th percentile (nearest rank: the smallest sample at or above 99% of them), in
+  ms: the frame time, from one `xsdk_present_begin` to the next; the GPU time, each frame's whole span on the GPU, with
+  how many frames' clocks came back; and the sort and copy times on the worker of the sorts the drawing thread took in,
+  with how many.
+
+The camera then stays at the Start camera until Back. The checks after Back are that the frames' cameras flew the whole
+orbit back to the Start camera, and that the camera never rolled.
+
+To compare two builds, or a build before and after a change, run each Benchmark on the same Scene with the same
+`bench.txt` and compare the medians; the p99s show the worst frames, such as the close pass. Two Benchmarks of one
+build agree within a few percent (ticket 13).
+
 ## Broken builds
 
 Each check is seen to fail once, from a build broken on purpose in its own folder. `VIEWER_BREAK` names the break
 (`viewer/CMakeLists.txt` lists them and what each should fail: `focal`, `heading`, `quaternion`, `dilation`, `start`,
-`pitch`, `roll`, `sort`, `follow`, `still`, `fence`; a list such as `"start;pitch"` breaks several at once):
+`pitch`, `roll`, `sort`, `follow`, `still`, `fence`, `bench`; a list such as `"start;pitch"` breaks several at once):
 
 ```sh
 cmake -S viewer -B viewer/build-dilation -G Ninja -DCMAKE_TOOLCHAIN_FILE=$(realpath ../xsdk)/cmake/xsdk.cmake \
