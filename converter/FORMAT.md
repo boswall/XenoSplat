@@ -142,7 +142,9 @@ The Reference renderer and the viewer draw by the same rules, so that a pixel ou
   is added to both diagonal entries of the 2D covariance (the dilation; opacity isn't compensated for it).
 - **Extent.** The quad lies along the 2D covariance's eigenvectors and reaches 3σ along each, σ the square root of
   that axis's eigenvalue: a pixel is covered when its offset is within ±3σ along **both** axes (a rectangle, not an
-  ellipse).
+  ellipse). A renderer may draw a smaller quad, reaching `min(3, √(2 ln(255 × opacity)))` σ along each axis: beyond
+  that, alpha is under 1/255 for every pixel, so the Alpha rule discards it anyway (the viewer does, to shade fewer
+  pixels of faint Splats).
 - **Alpha.** `alpha = opacity × exp(−(a² + b²) / 2)`, `a` and `b` the offset in σ along the two axes. A pixel with
   alpha below 1/255 is left alone.
 - **Blending.** Splats are drawn in order of the centre's view depth, farthest first (equal depths keep the file's

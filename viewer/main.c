@@ -159,7 +159,7 @@ typedef struct {
 	volatile uint32_t *buffers[SORT_BUFFERS];
 	// The quad's indices, repeated for as many Splats as one draw packet takes (xsdk gpu.h).
 	volatile uint32_t *indices;
-	XsdkRepeatedIndices repeated;
+	XsdkRepeatedIndices quad_indices;
 	uint32_t splat_count;
 	// The Chunks' boxes, which the drawing thread culls each frame.
 	ChunkBox *boxes;
@@ -366,7 +366,7 @@ static bool upload(Launch *launch, Sorter *sorter)
 		snprintf(reason, sizeof reason, "xsdk_gpu_alloc of %u bytes failed", (unsigned)index_bytes);
 		return load_failed(launch, "the quads' indices made", reason, STATUS_NO_MEMORY);
 	}
-	xsdk_gpu_repeat_indices(&launch->repeated, launch->indices, quad, QUAD_INDICES, 0);
+	xsdk_gpu_repeat_indices(&launch->quad_indices, launch->indices, quad, QUAD_INDICES, 0);
 	xsdk_gpu_invalidate(xsdk_gpu_address(launch->indices), index_bytes);
 	for (uint32_t b = 0; b < SORT_BUFFERS; b++)
 		launch->buffers[b] = launch->memory + (RECORDS_OFFSET + b * buffer_bytes) / 4;
@@ -471,7 +471,7 @@ static uint32_t draw(const Launch *launch, int32_t buffer, uint32_t splats, cons
 		xsdk_gpu_set_vertices(0, xsdk_gpu_address(launch->memory), CORNERS_BYTES);
 		xsdk_gpu_set_vertices(
 			1, xsdk_gpu_address(launch->buffers[buffer]), splats * DRAW_RECORD_BYTES);
-		xsdk_gpu_draw_indexed_instanced(XSDK_PRIMITIVE_TRIANGLE_LIST, &launch->repeated, 0, splats);
+		xsdk_gpu_draw_indexed_instanced(XSDK_PRIMITIVE_TRIANGLE_LIST, &launch->quad_indices, 0, splats);
 		return xsdk_gpu_fence();
 	}
 	return 0;

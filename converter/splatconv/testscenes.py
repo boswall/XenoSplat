@@ -155,8 +155,46 @@ def surround() -> Scene:
     )
 
 
+FAINT_OPACITIES = [0.02, 0.05, 0.1, 0.15, 0.2, 0.3, 0.9]
+
+
+def faint() -> Scene:
+    """Seven round white Splats in a row, from nearly invisible to nearly opaque, seen from 2 m along +Z: checks that a
+    faint Splat's quad reaches as far as its alpha stays at 1/255 or more, which is short of 3 standard deviations for
+    any opacity under about 0.35 (FORMAT.md, "Extent"). Its pixels are chosen to show it (faint_pixels)."""
+    n = len(FAINT_OPACITIES)
+    return Scene(
+        positions=np.stack([(np.arange(n) - (n - 1) / 2) * 0.5, np.zeros(n), np.zeros(n)], axis=1),
+        scales=np.full((n, 3), 0.06),
+        rotations=np.tile([1.0, 0.0, 0.0, 0.0], (n, 1)),
+        colours=np.ones((n, 3)),
+        opacities=np.array(FAINT_OPACITIES),
+        **_from_2m(),
+    )
+
+
+def faint_pixels(scene: Scene, camera: Camera) -> list[tuple[int, int]]:
+    """For each of faint's Splats, its centre and the pixels 0.6 of the way to where its alpha falls to 1/255, to the
+    right and above: brighter than the tolerance, and lost by a quad that stops short of that reach. Then a corner's
+    background."""
+    view = (scene.positions - np.asarray(camera.eye)) @ camera.basis().T
+    f = camera.focal()
+    pixels = []
+    for (x, y, d), scale, opacity in zip(view, scene.scales[:, 0], scene.opacities):
+        centre = np.array([camera.width / 2 + f * x / d, camera.height / 2 - f * y / d])
+        reach = min(3.0, np.sqrt(2.0 * np.log(max(255.0 * opacity, 1.0))))
+        out = 0.6 * reach * scale * f / d
+        for offset in ([0.0, 0.0], [out, 0.0], [0.0, -out]):
+            px, py = np.rint(centre + offset).astype(int)
+            pixels.append((int(px), int(py)))
+    return pixels + [(8, 8)]
+
+
 TEST_SCENES = {"one_splat": one_splat, "grid": grid, "stretched": stretched, "many": many, "overlap": overlap,
-               "surround": surround}
+               "surround": surround, "faint": faint}
+
+# Test scenes whose pixels to check are chosen for them, rather than from the render.
+TEST_PIXELS = {"faint": faint_pixels}
 
 # Test scenes cut into Chunks smaller than the default, so that there are several to cull.
 TEST_CHUNK_SIZES = {"surround": 64}
@@ -190,8 +228,9 @@ def write_test_scenes(out_dir: Path) -> list[Path]:
         # Rendered from the Scene file, so that the pixels expected are those of the values the console reads.
         stored = read_scene_file(xsplat_path)
         pixels_path = out_dir / f"{name}.pixels"
-        write_expected_pixels(reference_pixels(stored, Camera.start(stored)),
-                              pixels_path)
+        camera = Camera.start(stored)
+        chosen = TEST_PIXELS[name](stored, camera) if name in TEST_PIXELS else None
+        write_expected_pixels(reference_pixels(stored, camera, chosen), pixels_path)
         written += [ply_path, xsplat_path, pixels_path]
     good = (out_dir / "one_splat.xsplat").read_bytes()
     for name, damage in BROKEN_SCENE_FILES.items():

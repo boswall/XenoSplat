@@ -23,6 +23,8 @@ enum {
 };
 
 _Static_assert(DRAW_RECORD_BYTES % 16 == 0, "a Draw record is whole vectors");
+// make_keys takes x, y and z from the first three lanes of each record's first vector.
+_Static_assert(DRAW_POSITION_OFFSET == 0, "a Draw record starts with its position");
 _Static_assert(1 << RADIX_BITS == SORT_RADIX, "a digit is RADIX_BITS bits");
 // Two passes, from order to spare and back, end in order.
 _Static_assert(KEY_BITS == 2 * RADIX_BITS, "the passes end in sorter->order");
@@ -30,6 +32,8 @@ _Static_assert(KEY_BITS == 2 * RADIX_BITS, "the passes end in sorter->order");
 // The camera turns this far, radians, before the order is sorted again: about 0.1 degrees. Splats whose order a smaller
 // turn swaps lie at nearly one depth, where either order looks the same.
 static const float turn_threshold = 1.75e-3f;
+// The largest key: 16 bits.
+static const float key_max = (float)((1 << KEY_BITS) - 1);
 
 typedef __vector unsigned int Quad;
 
@@ -124,6 +128,16 @@ static void list_splats(const Sorter *sorter, uint32_t lo, uint32_t hi, uint32_t
 	}
 }
 
+// Splat splat's key, one at a time, by the fused sums make_keys's vectors use, so that one depth gives one key either
+// way.
+static uint32_t scalar_key(const Sorter *sorter, uint32_t splat, float key_scale, float key_offset)
+{
+	const float *const p = (const float *)(sorter->records + splat * DRAW_RECORD_WORDS + DRAW_POSITION_OFFSET / 4);
+	const float *const forward = sorter->forward;
+	const float depth = fmaf(forward[2], p[2], fmaf(forward[1], p[1], forward[0] * p[0]));
+	return (uint32_t)fminf(fmaxf(fmaf(depth, key_scale, key_offset), 0.0f), key_max);
+}
+
 // The keys of the Splats at places lo to hi of list into the same places of keys, farthest first: 0 for the farthest
 // depth along forward any visible Splat can have, 65535 for the nearest, so that sorting the keys up gives back to
 // front. Equal depths give equal keys, which the radix sort keeps in the file's order, as the Reference renderer does.
@@ -135,31 +149,28 @@ static void list_splats(const Sorter *sorter, uint32_t lo, uint32_t hi, uint32_t
 static void make_keys(Sorter *sorter, const uint32_t *list, uint32_t *keys, uint32_t lo, uint32_t hi)
 {
 	const float range = sorter->farthest - sorter->nearest;
-	const float scale = range > 0.0f ? (float)((1 << KEY_BITS) - 1) / range : 0.0f;
+	const float scale = range > 0.0f ? key_max / range : 0.0f;
+	// key = depth * key_scale + key_offset, before it's clamped to 0 to key_max.
 #ifdef VIEWER_BREAK_SORT
 	// Broken on purpose: front to back.
-	const float key_times = scale;
-	const float key_plus = -sorter->nearest * scale;
+	const float key_scale = scale;
+	const float key_offset = -sorter->nearest * scale;
 #else
-	const float key_times = -scale;
-	const float key_plus = sorter->farthest * scale;
+	const float key_scale = -scale;
+	const float key_offset = sorter->farthest * scale;
 #endif
-	const float most = (float)((1 << KEY_BITS) - 1);
 	const float *const forward = sorter->forward;
 	uint32_t i = lo;
 	const uint32_t vector_end = hi & ~3u;
-	for (; i < hi && (i & 3u); i++) {
-		const float *const p = (const float *)(sorter->records + list[i] * DRAW_RECORD_WORDS + DRAW_POSITION_OFFSET / 4);
-		const float depth = fmaf(forward[2], p[2], fmaf(forward[1], p[1], forward[0] * p[0]));
-		keys[i] = (uint32_t)fminf(fmaxf(fmaf(depth, key_times, key_plus), 0.0f), most);
-	}
-	const __vector float fx = { forward[0], forward[0], forward[0], forward[0] };
-	const __vector float fy = { forward[1], forward[1], forward[1], forward[1] };
-	const __vector float fz = { forward[2], forward[2], forward[2], forward[2] };
-	const __vector float times = { key_times, key_times, key_times, key_times };
-	const __vector float plus = { key_plus, key_plus, key_plus, key_plus };
-	const __vector float zero = { 0.0f, 0.0f, 0.0f, 0.0f };
-	const __vector float top = { most, most, most, most };
+	for (; i < hi && (i & 3u); i++)
+		keys[i] = scalar_key(sorter, list[i], key_scale, key_offset);
+	const __vector float forward_x = { forward[0], forward[0], forward[0], forward[0] };
+	const __vector float forward_y = { forward[1], forward[1], forward[1], forward[1] };
+	const __vector float forward_z = { forward[2], forward[2], forward[2], forward[2] };
+	const __vector float scales = { key_scale, key_scale, key_scale, key_scale };
+	const __vector float offsets = { key_offset, key_offset, key_offset, key_offset };
+	const __vector float zeros = { 0.0f, 0.0f, 0.0f, 0.0f };
+	const __vector float maxima = { key_max, key_max, key_max, key_max };
 	const __vector float *const records = (const __vector float *)sorter->records;
 	for (; i < vector_end; i += 4) {
 		// Each record's first vector: x, y, z, then the scale's first two halves.
@@ -174,15 +185,18 @@ static void make_keys(Sorter *sorter, const uint32_t *list, uint32_t *keys, uint
 		const __vector float x = vec_mergeh(t0, t1);
 		const __vector float y = vec_mergel(t0, t1);
 		const __vector float z = vec_mergeh(t2, t3);
-		const __vector float depth = vec_madd(fz, z, vec_madd(fy, y, vec_madd(fx, x, zero)));
-		const __vector float key = vec_min(vec_max(vec_madd(depth, times, plus), zero), top);
+		const __vector float depth = vec_madd(forward_z, z, vec_madd(forward_y, y, vec_madd(forward_x, x, zeros)));
+		const __vector float key = vec_min(vec_max(vec_madd(depth, scales, offsets), zeros), maxima);
 		vec_st(vec_ctu(key, 0), 0, keys + i);
 	}
-	for (; i < hi; i++) {
-		const float *const p = (const float *)(sorter->records + list[i] * DRAW_RECORD_WORDS + DRAW_POSITION_OFFSET / 4);
-		const float depth = fmaf(forward[2], p[2], fmaf(forward[1], p[1], forward[0] * p[0]));
-		keys[i] = (uint32_t)fminf(fmaxf(fmaf(depth, key_times, key_plus), 0.0f), most);
-	}
+	for (; i < hi; i++)
+		keys[i] = scalar_key(sorter, list[i], key_scale, key_offset);
+}
+
+// The digit of key at shift.
+static uint32_t digit_of(uint32_t key, uint32_t shift)
+{
+	return key >> shift & (SORT_RADIX - 1);
 }
 
 // This worker's count of each digit, at shift, among the keys at places lo to hi. A run of one digit is counted in a
@@ -193,9 +207,9 @@ static void count_digits(SortWorker *worker, const uint32_t *keys, uint32_t lo, 
 	memset(worker->digits, 0, sizeof worker->digits);
 	uint32_t i = lo;
 	while (i < hi) {
-		const uint32_t digit = keys[i] >> shift & (SORT_RADIX - 1);
+		const uint32_t digit = digit_of(keys[i], shift);
 		uint32_t run = 1;
-		for (i++; i < hi && (keys[i] >> shift & (SORT_RADIX - 1)) == digit; i++)
+		for (i++; i < hi && digit_of(keys[i], shift) == digit; i++)
 			run++;
 		worker->digits[digit] += run;
 	}
@@ -229,7 +243,7 @@ static void place_digits(const Sorter *sorter, const SortWorker *worker, const u
 	}
 	uint32_t i = lo;
 	while (i < hi) {
-		const uint32_t digit = from_keys[i] >> shift & (SORT_RADIX - 1);
+		const uint32_t digit = digit_of(from_keys[i], shift);
 		uint32_t place = places[digit];
 		do {
 			to[place] = from[i];
@@ -237,7 +251,7 @@ static void place_digits(const Sorter *sorter, const SortWorker *worker, const u
 				to_keys[place] = from_keys[i];
 			place++;
 			i++;
-		} while (i < hi && (from_keys[i] >> shift & (SORT_RADIX - 1)) == digit);
+		} while (i < hi && digit_of(from_keys[i], shift) == digit);
 		places[digit] = place;
 	}
 }

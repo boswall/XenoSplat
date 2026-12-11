@@ -12,6 +12,15 @@ static const float dilation = 0.0f;
 static const float dilation = 0.3f;
 #endif
 
+// How far each quad reaches, as a share of where its Splat's alpha falls to 1/255 (splat.vert). A drawing choice rather
+// than the camera's, it rides in the camera's constants for the same reason as the dilation (VIEWER_BREAK=reach).
+#ifdef VIEWER_BREAK_REACH
+// Broken on purpose: half way, so a faint Splat loses pixels well above 1/255.
+static const float reach_share = 0.5f;
+#else
+static const float reach_share = 1.0f;
+#endif
+
 static void cross(const float a[3], const float b[3], float out[3])
 {
 	out[0] = a[1] * b[2] - a[2] * b[1];
@@ -77,6 +86,6 @@ bool camera_constants(const Camera *camera, float constants[CAMERA_CONSTANT_GROU
 	constants[16] = camera->near;
 	constants[17] = camera->far;
 	constants[18] = dilation;
-	constants[19] = 0.0f;
+	constants[19] = reach_share;
 	return true;
 }

@@ -22,7 +22,8 @@ layout(push_constant) uniform Camera {
 	vec4 forward;
 	// x the focal length in pixels, y the frame's width, z its height, w unused.
 	vec4 frame;
-	// x near, y far, in metres of view depth; z the dilation, 0.3 px²; w unused.
+	// x near, y far, in metres of view depth; z the dilation, 0.3 px²; w the share of its 1/255 reach a quad reaches,
+	// 1 (camera.c).
 	vec4 clip;
 } camera;
 
@@ -89,7 +90,7 @@ void main()
 	// The pixel shader discards a pixel whose alpha, opacity * exp(-d^2 / 2), falls below 1/255: beyond
 	// sqrt(2 ln(255 opacity)) standard deviations for every pixel. The quad reaches no further than that, nor than
 	// CUTOFF, so it draws the same pixels and shades fewer of them: a faint Splat's quad is much smaller.
-	float reach = sqrt(2.0 * log(max(255.0 * a_color.a, 1.0)));
+	float reach = sqrt(2.0 * log(max(255.0 * a_color.a, 1.0))) * camera.clip.w;
 	vec2 sigmas = a_corner * min(CUTOFF, reach);
 	vec2 screen = vec2(0.5 * camera.frame.y + f * x * rd, 0.5 * camera.frame.z - f * y * rd)
 		+ sigmas.x * sqrt(l1) * major + sigmas.y * sqrt(l2) * minor;

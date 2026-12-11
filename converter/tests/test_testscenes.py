@@ -268,3 +268,24 @@ def test_surround_test_scene_has_chunks_wholly_behind_its_start_camera_and_draws
     expected = read_expected_pixels(tmp_path / "surround.pixels")
     background = tuple(int(round(c * 255)) for c in read_scene_file(tmp_path / "surround.xsplat").background)
     assert sum(pixel.rgb != background for pixel in expected.pixels) >= 8
+
+
+def test_faint_test_scene_checks_pixels_a_quad_short_of_its_splats_reach_would_lose(tmp_path):
+    main(["testscenes", "-o", str(tmp_path)])
+    scene = read_scene_file(tmp_path / "faint.xsplat")
+    expected = read_expected_pixels(tmp_path / "faint.pixels")
+    camera = expected.camera
+    view = (scene.positions - np.asarray(camera.eye)) @ camera.basis().T
+    centres = np.stack([camera.width / 2 + camera.focal() * view[:, 0] / view[:, 2],
+                        camera.height / 2 - camera.focal() * view[:, 1] / view[:, 2]], axis=1)
+    sigmas = scene.scales[:, 0] * camera.focal() / view[:, 2]
+    # Where alpha falls to 1/255 (FORMAT.md, "Extent"), in standard deviations.
+    reaches = np.minimum(3.0, np.sqrt(2.0 * np.log(np.maximum(255.0 * scene.opacities, 1.0))))
+
+    past_half = set()
+    for pixel in expected.pixels:
+        d = np.hypot(*(np.array([pixel.x, pixel.y]) - centres).T) / sigmas
+        s = int(np.argmin(d))
+        if reaches[s] < 3.0 and reaches[s] / 2 < d[s] < reaches[s] and max(pixel.rgb) > 2 * expected.tolerance:
+            past_half.add(s)
+    assert len(past_half) >= 3

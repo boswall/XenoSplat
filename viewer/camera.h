@@ -6,7 +6,7 @@
 #include <stdint.h>
 
 enum {
-	// splat.vert's Camera block: right, up, forward, frame, clip (near, far, dilation).
+	// splat.vert's Camera block: right, up, forward, frame, clip (near, far, dilation, reach share).
 	CAMERA_CONSTANT_GROUPS = 5,
 };
 
