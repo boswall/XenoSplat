@@ -86,7 +86,11 @@ void main()
 	vec2 major = length2 > 1e-20 ? e * inversesqrt(max(length2, 1e-30)) : vec2(1.0, 0.0);
 	vec2 minor = vec2(-major.y, major.x);
 
-	vec2 sigmas = a_corner * CUTOFF;
+	// The pixel shader discards a pixel whose alpha, opacity * exp(-d^2 / 2), falls below 1/255: beyond
+	// sqrt(2 ln(255 opacity)) standard deviations for every pixel. The quad reaches no further than that, nor than
+	// CUTOFF, so it draws the same pixels and shades fewer of them: a faint Splat's quad is much smaller.
+	float reach = sqrt(2.0 * log(max(255.0 * a_color.a, 1.0)));
+	vec2 sigmas = a_corner * min(CUTOFF, reach);
 	vec2 screen = vec2(0.5 * camera.frame.y + f * x * rd, 0.5 * camera.frame.z - f * y * rd)
 		+ sigmas.x * sqrt(l1) * major + sigmas.y * sqrt(l2) * minor;
 	// Pixels to -1..1, pixel centres on whole coordinates as on the console: x grows right, y grows down the frame
