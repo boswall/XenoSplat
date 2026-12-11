@@ -70,8 +70,8 @@ void perf_frame_start(Perf *perf, uint32_t frame);
 void perf_frame_end(Perf *perf, uint32_t frame);
 // A sort the drawing thread took in this frame, with its times on the worker.
 void perf_sorted(Perf *perf, uint64_t sort_us, uint64_t copy_us);
-// Ends a Benchmark's recording after the frame just ended: waits for the frames' GPU times still on their way, then logs
-// the bench: line, with visible of the Splats drawn. Nothing is recorded after it.
+// Ends a Benchmark's recording after the frame just ended: waits for the frames' GPU times still on their way, then
+// logs the bench: line, with visible of the Splats drawn. Nothing is recorded after it.
 void perf_bench_end(Perf *perf, uint32_t visible);
 // Frees the clocks once the GPU is done with them, and a Benchmark's samples.
 void perf_close(Perf *perf);

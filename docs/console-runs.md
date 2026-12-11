@@ -134,7 +134,8 @@ bench: 89693 of 89693 Splats visible, 30.02 s, 1798 frames, 0 vblanks missed; mi
 ```
 
 - `<visible> of <total> Splats visible`: those drawn, and the Scene's.
-- The seconds and frames the orbit took, and the vblanks missed during it: none means 60 fps held throughout.
+- The seconds the orbit took, the frame times measured in it (one fewer than the frames drawn: each is the gap from
+  one frame's start to the next), and the vblanks missed during it: none means 60 fps held throughout.
 - Each measure's smallest, median and 99th percentile (nearest rank: the smallest sample at or above 99% of them), in
   ms: the frame time, from one `xsdk_present_begin` to the next; the GPU time, each frame's whole span on the GPU, with
   how many frames' clocks came back; and the sort and copy times on the worker of the sorts the drawing thread took in,
@@ -145,7 +146,8 @@ sleeps, so each frame starts on the kernel's 1 ms tick. The frames' count over t
 30.02 s is 16.7 ms); GPU, sort and copy times are exact to the microsecond.
 
 The camera then stays at the Start camera until Back. The checks after Back are that the frames' cameras flew the whole
-orbit back to the Start camera, and that the camera never rolled.
+orbit back to the Start camera, and that the camera never rolled. Back before the orbit ends stops the run without a
+`bench:` line, and the orbit's check fails. In a check run, `bench.txt` is ignored, and the log says so.
 
 To compare two builds, or a build before and after a change, run each Benchmark on the same Scene with the same
 `bench.txt` and compare the medians; the p99s show the worst frames, such as the close pass. Two Benchmarks of one

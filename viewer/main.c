@@ -1,9 +1,9 @@
 // splat: the Gaussian splat viewer. It loads the Scene named by scene.txt, or else the only .xsplat beside it, and
 // draws its Splats as instanced quads, blended back to front with premultiplied alpha over the Scene's background. With
 // an expected-pixels file beside the Scene file (the Scene file's name with .pixels for .xsplat) it draws from that
-// file's camera and checks its pixels. Otherwise, with bench.txt beside it, it runs a Benchmark: a fixed orbit from the
-// Start camera, timed, ending in one bench: line (bench.h); and without, the pad flies the camera from the Start camera.
-// It runs until Back, or until the title is left through the Guide's Xbox Home.
+// file's camera and checks its pixels. Otherwise, with bench.txt beside it, it runs a Benchmark: a fixed orbit from
+// the Start camera, timed, ending in one bench: line (bench.h); and without, the pad flies the camera from the Start
+// camera. It runs until Back, or until the title is left through the Guide's Xbox Home.
 //
 // A Scene that can't be found, read or drawn logs one FAIL line with the reason and status, and shows a plain error
 // screen saying so until Back; the title checks that screen's pixels as it checks a Scene's.
@@ -100,8 +100,8 @@ static const float crossing_seconds = 8.0f;
 static const float max_step_s = 0.1f;
 // The camera's right axis may lean this far from level before it counts as a roll (float rounding is far below it).
 static const float max_level_error = 1e-5f;
-// A Benchmark's eye must turn a whole turn about the target, and end this close to the Start camera's eye, as a share of
-// its distance from the target.
+// A Benchmark's eye must turn a whole turn about the target, and end this close to the Start camera's eye, as a share
+// of its distance from the target.
 static const float orbit_turn_error = 1e-3f;
 static const float orbit_end_error = 1e-3f;
 
@@ -303,13 +303,15 @@ static bool load_bench(Launch *launch)
 	const NTSTATUS status = files_read("bench.txt", BENCH_TXT_BYTES, &text, &bytes);
 	if (status == STATUS_OBJECT_NAME_NOT_FOUND)
 		return true;
-	if (!NT_SUCCESS(status))
-		return load_failed(launch, "bench.txt read", read_failure(status), status);
+	// A check run isn't a Benchmark, so it ignores bench.txt, even one it can't read.
 	if (launch->checking) {
-		free(text);
+		if (NT_SUCCESS(status))
+			free(text);
 		xsdk_log_write("splat: bench.txt is ignored: a check run isn't a Benchmark");
 		return true;
 	}
+	if (!NT_SUCCESS(status))
+		return load_failed(launch, "bench.txt read", read_failure(status), status);
 	char reason[BENCH_REASON_BYTES];
 	const bool parsed = bench_parse(text, bytes, &launch->bench_seconds, reason);
 	free(text);
@@ -673,6 +675,8 @@ int main(void)
 		timed = NT_SUCCESS(perf_open(&perf, launch.splat_count, bench_frames));
 		if (timed && bench_frames)
 			xsdk_log_write("splat: a Benchmark, one bench: line at its end");
+		else if (bench_frames)
+			check("a Benchmark's frames were timed, for its bench: line", false);
 		else if (timed)
 			xsdk_log_write("splat: free flight, a perf: line every %u s", (unsigned)PERF_PERIOD_S);
 	}
