@@ -130,7 +130,7 @@ follow the pad. The title logs no `perf:` lines in a Benchmark, but every frame'
 line:
 
 ```
-bench: 89693 of 89693 Splats visible, 30.02 s, 1801 frames, 0 vblanks missed; min/median/p99: frame 16.61/16.67/16.73 ms, GPU 5.02/8.10/12.40 ms over 1801 frames, sort 36.10/37.00/38.20 ms, copy 6.90/7.00/7.20 ms over 48 sorts
+bench: 89693 of 89693 Splats visible, 30.02 s, 1798 frames, 0 vblanks missed; min/median/p99: frame 16.00/16.00/18.00 ms, GPU 4.93/5.83/8.00 ms over 1799 frames, sort 36.99/37.23/37.48 ms, copy 6.03/6.17/7.87 ms over 600 sorts
 ```
 
 - `<visible> of <total> Splats visible`: those drawn, and the Scene's.
@@ -139,6 +139,10 @@ bench: 89693 of 89693 Splats visible, 30.02 s, 1801 frames, 0 vblanks missed; mi
   ms: the frame time, from one `xsdk_present_begin` to the next; the GPU time, each frame's whole span on the GPU, with
   how many frames' clocks came back; and the sort and copy times on the worker of the sorts the drawing thread took in,
   with how many.
+
+Frame times come in whole milliseconds, 16, 17 or 18 at 60 fps: `xsdk_present_begin` waits for the vblank in 1 ms
+sleeps, so each frame starts on the kernel's 1 ms tick. The frames' count over the seconds gives the mean (1798 in
+30.02 s is 16.7 ms); GPU, sort and copy times are exact to the microsecond.
 
 The camera then stays at the Start camera until Back. The checks after Back are that the frames' cameras flew the whole
 orbit back to the Start camera, and that the camera never rolled.
