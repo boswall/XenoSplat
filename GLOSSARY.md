@@ -11,7 +11,7 @@ colour. It carries no view-dependent colour.
 _Avoid_: point, Gaussian (alone), particle
 
 **Scene**:
-The set of **Splats** the viewer shows; one per launch, named beside the title.
+The set of **Splats** the viewer shows at one time, from one **Scene file**.
 _Avoid_: model, capture, cloud
 
 **Source**:
@@ -25,13 +25,18 @@ _Avoid_: fixture, sample scene
 
 **Scene file**:
 A **Scene** converted for the console: one `.xsplat` file, big-endian, made of **Chunks** and carrying a **Start
-camera**.
+camera** and its **Scene info**.
 _Avoid_: pack, bundle, asset, xsp
 
 **Chunk**:
 A spatially compact group of **Splats** within a **Scene file**, with its own bounding box; the unit the viewer culls,
 and later the unit of LOD and streaming.
 _Avoid_: block, cell, node, page
+
+**Scene info**:
+What a **Scene file** says about where its **Scene** came from: its title, author, source and licence. It travels inside
+the **Scene file**, so the licence can't be separated from the **Splats** it covers.
+_Avoid_: metadata, credits, attribution (alone)
 
 **Start camera**:
 The viewpoint a **Scene file** opens at, chosen by the converter.
@@ -50,6 +55,23 @@ _Avoid_: golden file, reference image
 **Draw record**:
 A **Splat** as the GPU reads it, expanded from the **Scene file** at load and copied each sort into draw order.
 _Avoid_: vertex, instance data
+
+**Viewer**:
+The title a user runs to browse **Scene files** and fly through them, released as XenoSplat. It holds no checks.
+_Avoid_: app, player, final build
+
+**Scenes folder**:
+The `scenes` folder beside the **Viewer**: the only place it lists **Scene files** from.
+_Avoid_: library, scene directory
+
+**Check title**:
+The title that proves the **Viewer**'s drawing on the console: it runs the **Test scenes**' checks and the
+**Benchmark**, and is built with the **Viewer**'s drawing code.
+_Avoid_: test build, debug build
+
+**Stats overlay**:
+Timings and counts drawn over the **Scene** while flying, at one of three levels: off, frame rate only, or everything.
+_Avoid_: HUD, debug text, stats for nerds
 
 **Benchmark**:
 A run of the title that flies a fixed path from the **Start camera** and logs its timings, so runs can be compared.

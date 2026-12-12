@@ -1,6 +1,6 @@
 # Spec: Gaussian splat viewer, first full version
 
-Status: open
+Status: resolved (2026-12-12: all 14 tickets resolved; followed by `.scratch/splat-app/spec.md`)
 
 ## Problem Statement
 
