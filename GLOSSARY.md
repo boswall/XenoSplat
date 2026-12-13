@@ -71,7 +71,7 @@ _Avoid_: file picker, menu, library
 
 **Screens**:
 What the **Viewer** shows and how its buttons act, as one module taking the pad and the time from its caller:
-the **Browser**, flying, and later the loading screen, pause menu and info page. The **Check title** drives it with a
+the **Browser**, flying, the pause menu and info page, and later the loading screen. The **Check title** drives it with a
 script.
 _Avoid_: UI, states, scene manager
 

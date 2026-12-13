@@ -15,11 +15,7 @@ typedef struct {
 	XsdkShader pixel;
 	XsdkTexture frame;
 	XsdkSamplerState sampler;
-	XsdkBlendState blend;
-	XsdkDepthStencilState depth_stencil;
-	XsdkRasterState raster;
 	volatile uint32_t *vertices;
-	volatile uint32_t *texels;
 } Backdrop;
 
 // The share of each channel the dimmed backdrop keeps.

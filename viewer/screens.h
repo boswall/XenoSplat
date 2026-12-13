@@ -8,7 +8,8 @@
 //   loaded; Back ends the screens; the D-pad or left stick moves one entry, the shoulder buttons a page.
 // - Flying: Start opens the pause menu; the sticks, triggers and left stick click fly as flight.h says.
 // - Pause menu, over the flight's last frame, kept and dimmed, with the sort's workers idle: A chooses the entry
-//   highlighted (ScreensMenuEntry); B or Start resumes; the D-pad or left stick moves one entry.
+//   highlighted (ScreensMenuEntry); B or Start resumes; the D-pad or left stick moves one entry, a shoulder button to
+//   the first or last.
 // - Info page: B goes back to the pause menu.
 //
 // Every call is the drawing thread's: loading makes GPU calls, and the GPU layer holds no locks.

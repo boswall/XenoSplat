@@ -143,11 +143,6 @@ static bool check_row_highlighted(Run *run, uint32_t entry, uint32_t background_
 	return looked;
 }
 
-static bool check_highlight(Run *run, uint32_t entry, const char *name)
-{
-	return check_row_highlighted(run, entry, SCREENS_BACKGROUND_ARGB, name);
-}
-
 // Presses down count times, then A, giving A's events: in the browser or the pause menu, which each open with their
 // first entry highlighted, this chooses entry count.
 static bool choose(Run *run, uint32_t count, ScreensEvents *events)
@@ -159,7 +154,7 @@ static bool choose(Run *run, uint32_t count, ScreensEvents *events)
 }
 
 // From flying: Start, then the menu's entry, giving A's events.
-static bool menu(Run *run, ScreensMenuEntry entry, ScreensEvents *events)
+static bool pause_and_choose(Run *run, ScreensMenuEntry entry, ScreensEvents *events)
 {
 	return press(run, INPUT_GAMEPAD_START, NULL) && choose(run, entry, events);
 }
@@ -168,17 +163,21 @@ static bool menu(Run *run, ScreensMenuEntry entry, ScreensEvents *events)
 // False if a frame couldn't be begun.
 static bool run_moves(Run *run)
 {
-	if (!check_highlight(run, 0, "the browser highlights its first entry"))
+	if (!check_row_highlighted(run, 0, SCREENS_BACKGROUND_ARGB,
+			"the browser highlights its first entry"))
 		return false;
 	if (!press(run, INPUT_GAMEPAD_DPAD_DOWN, NULL) || !tick(run, 0, -FULL_STICK, NULL) || !tick(run, 0, 0, NULL) ||
-		!check_highlight(run, 2, "the D-pad and the left stick each move one entry"))
+		!check_row_highlighted(run, 2, SCREENS_BACKGROUND_ARGB,
+			"the D-pad and the left stick each move one entry"))
 		return false;
 	// The list is shorter than a page, so a page's move stops at its end; this can't tell a page from the end.
 	if (!press(run, INPUT_GAMEPAD_RIGHT_SHOULDER, NULL) ||
-		!check_highlight(run, SCENES_COUNT - 1, "a shoulder button moves a page, stopping at the list's end"))
+		!check_row_highlighted(run, SCENES_COUNT - 1, SCREENS_BACKGROUND_ARGB,
+			"a shoulder button moves a page, stopping at the list's end"))
 		return false;
 	return press(run, INPUT_GAMEPAD_LEFT_SHOULDER, NULL) &&
-		check_highlight(run, 0, "the other shoulder button moves a page back, stopping at the list's start");
+		check_row_highlighted(run, 0, SCREENS_BACKGROUND_ARGB,
+			"the other shoulder button moves a page back, stopping at the list's start");
 }
 
 // Reads an expected-pixels file into data, which the caller frees, and expected. False, with a FAIL, if it can't.
@@ -191,7 +190,8 @@ static bool read_pixels(const char *name, uint8_t **data, ExpectedPixels *expect
 	if (NT_SUCCESS(status) && pixels_parse(*data, bytes, expected, reason))
 		return true;
 	xsdk_log_write("splat: %s can't be used: %s: 0x%08X", name,
-		NT_SUCCESS(status) ? reason : files_read_failure(status), (unsigned)(NT_SUCCESS(status) ? CORE_FILE_CORRUPT : status));
+		NT_SUCCESS(status) ? reason : files_read_failure(status),
+		(unsigned)(NT_SUCCESS(status) ? CORE_FILE_CORRUPT : status));
 	check("an expected-pixels file the screens run needs was read", false);
 	free(*data);
 	*data = NULL;
@@ -254,10 +254,7 @@ static void check_loaded(const Run *run, const ScreensEvents *events, uint32_t e
 static bool run_load(Run *run, const ExpectedPixels *first)
 {
 	ScreensEvents events;
-	for (uint32_t i = 0; i < FIRST_ENTRY; i++)
-		if (!press(run, INPUT_GAMEPAD_DPAD_DOWN, NULL))
-			return false;
-	if (!press(run, INPUT_GAMEPAD_A, &events))
+	if (!choose(run, FIRST_ENTRY, &events))
 		return false;
 	check_loaded(run, &events, FIRST_ENTRY, "A in the browser loads the highlighted Scene");
 	return check_flight_pixels(run, first, "A in the browser, from the Start camera: ");
@@ -281,7 +278,7 @@ static bool run_pause(Run *run, const ExpectedPixels *first)
 	if (!press(run, INPUT_GAMEPAD_START, NULL) || !press(run, INPUT_GAMEPAD_B, NULL) ||
 		!check_same_flight(run, flown, "B in the pause menu returns to the flight, the camera unchanged"))
 		return false;
-	if (!menu(run, SCREENS_MENU_START_CAMERA, NULL) ||
+	if (!pause_and_choose(run, SCREENS_MENU_START_CAMERA, NULL) ||
 		!check_flight_pixels(run, first, "Back to the Start camera in the pause menu: "))
 		return false;
 	// The menu over the Start camera's frame: its middle pixel, which no menu text covers, dimmed.
@@ -293,12 +290,11 @@ static bool run_pause(Run *run, const ExpectedPixels *first)
 	if (!looked || !choose(run, SCREENS_MENU_INFO, NULL) || !draw_open_frame(run, 0, 0, false, NULL))
 		return false;
 	// The info page: text on its first row, and no highlight where the menu's Scene info row was.
-	uint32_t left = 0;
 	uint32_t text = 0;
 	uint32_t highlight = 0;
 	const uint32_t info_row = SCREENS_LIST_TOP + SCREENS_MENU_INFO * SCREENS_ROW + SCREENS_ROW / 2;
-	const bool info = row_pixels(run->address, SCREENS_LIST_TOP + SCREENS_ROW / 2, SCREENS_TEXT_ARGB, &left, &text) &&
-		row_pixels(run->address, info_row, SCREENS_HIGHLIGHT_ARGB, &left, &highlight);
+	const bool info = row_pixels(run->address, SCREENS_LIST_TOP + SCREENS_ROW / 2, SCREENS_TEXT_ARGB, NULL, &text) &&
+		row_pixels(run->address, info_row, SCREENS_HIGHLIGHT_ARGB, NULL, &highlight);
 	xsdk_present_end();
 	if (info) {
 		xsdk_log_write("splat: the info page's first row held %u pixels of text; the menu's Scene info row %u of the "
@@ -317,13 +313,14 @@ static bool run_pause(Run *run, const ExpectedPixels *first)
 static bool run_switch(Run *run, const ExpectedPixels *second)
 {
 	uint32_t flown = 0;
-	if (!fly_away(run, &flown) || !menu(run, SCREENS_MENU_OPEN, NULL) ||
-		!check_highlight(run, 0, "Open another scene in the pause menu goes to the browser") ||
+	if (!fly_away(run, &flown) || !pause_and_choose(run, SCREENS_MENU_OPEN, NULL) ||
+		!check_row_highlighted(run, 0, SCREENS_BACKGROUND_ARGB,
+			"Open another scene in the pause menu goes to the browser") ||
 		!press(run, INPUT_GAMEPAD_B, NULL) ||
 		!check_same_flight(run, flown, "B in the browser goes back to the same flight, the camera unchanged"))
 		return false;
 	ScreensEvents events;
-	if (!menu(run, SCREENS_MENU_OPEN, NULL) || !choose(run, SECOND_ENTRY, &events))
+	if (!pause_and_choose(run, SCREENS_MENU_OPEN, NULL) || !choose(run, SECOND_ENTRY, &events))
 		return false;
 	check_loaded(run, &events, SECOND_ENTRY, "A in the browser after Open another scene loads the Scene chosen");
 	return check_flight_pixels(run, second, "after switching Scenes, from the Start camera: ");
@@ -333,9 +330,9 @@ static bool run_switch(Run *run, const ExpectedPixels *second)
 typedef struct {
 	uint32_t heap_bytes;
 	uint32_t physical_pages;
-} Memory;
+} MemoryInUse;
 
-static bool measure(Memory *memory)
+static bool measure_memory(MemoryInUse *memory)
 {
 	const struct mallinfo heap = mallinfo();
 	MM_QUERY_STATISTICS_RESULT statistics = { .size = sizeof statistics };
@@ -344,7 +341,7 @@ static bool measure(Memory *memory)
 		xsdk_log_write("splat: MmQueryStatistics failed: 0x%08X", (unsigned)status);
 		return false;
 	}
-	*memory = (Memory){ .heap_bytes = (uint32_t)heap.uordblks, .physical_pages = statistics.title.physical_pages };
+	*memory = (MemoryInUse){ .heap_bytes = (uint32_t)heap.uordblks, .physical_pages = statistics.title.physical_pages };
 	return true;
 }
 
@@ -352,21 +349,21 @@ static bool measure(Memory *memory)
 // on, and checks the heap and the GPU's memory are where they started. False if a frame couldn't be begun.
 static bool run_swaps(Run *run)
 {
-	Memory before;
-	Memory after;
-	if (!measure(&before))
+	MemoryInUse before;
+	MemoryInUse after;
+	if (!measure_memory(&before))
 		return false;
 	for (uint32_t i = 0; i < SWAPS; i++) {
 		ScreensEvents events;
 		const uint32_t entry = i % 2 ? SECOND_ENTRY : FIRST_ENTRY;
-		if (!menu(run, SCREENS_MENU_OPEN, NULL) || !choose(run, entry, &events) || !tick(run, 0, 0, NULL))
+		if (!pause_and_choose(run, SCREENS_MENU_OPEN, NULL) || !choose(run, entry, &events) || !tick(run, 0, 0, NULL))
 			return false;
 		if (!events.loaded) {
 			check("each Scene swap loaded", false);
 			return false;
 		}
 	}
-	if (!measure(&after))
+	if (!measure_memory(&after))
 		return false;
 	xsdk_log_write("splat: after %u Scene swaps the heap held %u bytes, before %u; the title's physical pages %u, "
 				   "before %u",
@@ -392,7 +389,7 @@ static bool run_scenes(Run *run)
 	ran = ran && run_moves(run) && run_load(run, &first) && run_pause(run, &first) && run_switch(run, &second) &&
 		run_swaps(run);
 	ScreensEvents events = { 0 };
-	if (ran && (ran = menu(run, SCREENS_MENU_QUIT, &events)))
+	if (ran && (ran = pause_and_choose(run, SCREENS_MENU_QUIT, &events)))
 		check("Quit in the pause menu ends the screens", events.ended);
 	free(first_data);
 	free(second_data);

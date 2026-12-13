@@ -57,14 +57,22 @@ static uint32_t frame_rgb(uint32_t pixel)
 	return __builtin_bswap32(pixel) & 0xFFFFFF;
 }
 
+// Row y of a frame open_frame opened, as downloaded pixels, in a buffer the next call overwrites.
+static const uint32_t *frame_row(const XsdkTexture *frame, uint32_t y)
+{
+	static uint32_t row[FRAME_WIDTH];
+	xsdk_texture_download_rows(frame, 0, y, 1, row, sizeof row);
+	return row;
+}
+
 bool row_pixels(uint32_t address, uint32_t y, uint32_t argb, uint32_t *left_rgb, uint32_t *count)
 {
 	XsdkTexture frame;
 	if (!open_frame(address, &frame))
 		return false;
-	static uint32_t row[FRAME_WIDTH];
-	xsdk_texture_download_rows(&frame, 0, y, 1, row, sizeof row);
-	*left_rgb = frame_rgb(row[0]);
+	const uint32_t *const row = frame_row(&frame, y);
+	if (left_rgb)
+		*left_rgb = frame_rgb(row[0]);
 	*count = 0;
 	for (uint32_t x = 0; x < FRAME_WIDTH; x++)
 		*count += frame_rgb(row[x]) == (argb & 0xFFFFFF);
@@ -103,9 +111,7 @@ bool check_pixels(const ExpectedPixels *pixels, const char *scene_name, uint32_t
 		return false;
 	for (uint32_t i = 0; i < pixels->pixel_count; i++) {
 		const ExpectedPixel expected = pixels_at(pixels, i);
-		static uint32_t row[FRAME_WIDTH];
-		xsdk_texture_download_rows(&frame, 0, expected.y, 1, row, sizeof row);
-		const uint32_t actual = frame_rgb(row[expected.x]);
+		const uint32_t actual = frame_rgb(frame_row(&frame, expected.y)[expected.x]);
 		const bool passed = within_tolerance(actual, expected.rgb, pixels->tolerance);
 		if (!passed)
 			xsdk_log_write("splat: pixel (%u, %u) held %06X, expected %06X within %u", (unsigned)expected.x,
@@ -123,15 +129,14 @@ bool frame_hash(uint32_t address, uint32_t *hash)
 	XsdkTexture frame;
 	if (!open_frame(address, &frame))
 		return false;
-	static uint32_t row[FRAME_WIDTH];
-	uint32_t h = 2166136261u;
+	uint32_t fnv = 2166136261u;
 	for (uint32_t y = 0; y < FRAME_HEIGHT; y++) {
-		xsdk_texture_download_rows(&frame, 0, y, 1, row, sizeof row);
+		const uint32_t *const row = frame_row(&frame, y);
 		for (uint32_t x = 0; x < FRAME_WIDTH; x++)
 			for (uint32_t shift = 0; shift < 32; shift += 8)
-				h = (h ^ (row[x] >> shift & 0xFF)) * 16777619u;
+				fnv = (fnv ^ (row[x] >> shift & 0xFF)) * 16777619u;
 	}
-	*hash = h;
+	*hash = fnv;
 	return true;
 }
 
@@ -145,9 +150,7 @@ bool check_scaled_pixel(
 	uint32_t scaled = 0;
 	for (uint32_t shift = 0; shift <= 16; shift += 8)
 		scaled |= (uint32_t)((float)(expected.rgb >> shift & 0xFF) * scale + 0.5f) << shift;
-	static uint32_t row[FRAME_WIDTH];
-	xsdk_texture_download_rows(&frame, 0, expected.y, 1, row, sizeof row);
-	const uint32_t actual = frame_rgb(row[expected.x]);
+	const uint32_t actual = frame_rgb(frame_row(&frame, expected.y)[expected.x]);
 	const bool passed = within_tolerance(actual, scaled, pixels->tolerance + 1);
 	if (!passed)
 		xsdk_log_write("splat: pixel (%u, %u) held %06X, expected %06X within %u", (unsigned)expected.x,

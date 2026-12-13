@@ -67,15 +67,6 @@ NTSTATUS backdrop_open(Backdrop *backdrop)
 		.address_u = XSDK_ADDRESS_CLAMP,
 		.address_v = XSDK_ADDRESS_CLAMP };
 	xsdk_texture_sampler_state(&backdrop->sampler, &sampler);
-	xsdk_gpu_blend_state(&backdrop->blend, &(const XsdkBlend){ .color_source = XSDK_BLEND_ONE,
-		.color_dest = XSDK_BLEND_ZERO,
-		.color_op = XSDK_BLEND_OP_ADD,
-		.alpha_source = XSDK_BLEND_ONE,
-		.alpha_dest = XSDK_BLEND_ZERO,
-		.alpha_op = XSDK_BLEND_OP_ADD,
-		.write_mask = XSDK_WRITE_ALL });
-	xsdk_gpu_depth_stencil_state(&backdrop->depth_stencil, &(const XsdkDepthStencil){ .depth_test = false });
-	xsdk_gpu_raster_state(&backdrop->raster, &(const XsdkRaster){ .cull = XSDK_CULL_NONE });
 	return STATUS_SUCCESS;
 }
 
@@ -106,7 +97,8 @@ void backdrop_keep(const Backdrop *backdrop, uint32_t clear_argb)
 
 void backdrop_draw(const Backdrop *backdrop)
 {
-	// A resolve leaves no target, shaders or texture slot 0 behind, so each draw sets them again.
+	// A resolve leaves no target, shaders or texture slot 0 behind, so each draw sets them again. Setting the target
+	// also leaves no depth test, blending or culling, as the backdrop wants: it covers the frame.
 	xsdk_gpu_set_target(CORE_FRAME_WIDTH, CORE_FRAME_HEIGHT);
 	xsdk_gpu_set_shaders(&backdrop->vertex, &backdrop->pixel);
 	xsdk_built_shader_set_literals(&backdrop_vert);
@@ -119,9 +111,6 @@ void backdrop_draw(const Backdrop *backdrop)
 #endif
 	xsdk_gpu_set_pixel_constants(BACKDROP_FRAG_PUSH, dim, BACKDROP_FRAG_PUSH_REGISTERS);
 	xsdk_gpu_set_texture(BACKDROP_FRAG_SAMPLER_0_0, &backdrop->frame, &backdrop->sampler);
-	xsdk_gpu_set_blend(&backdrop->blend);
-	xsdk_gpu_set_depth_stencil(&backdrop->depth_stencil);
-	xsdk_gpu_set_raster(&backdrop->raster);
 	xsdk_gpu_set_vertices(0, xsdk_gpu_address(backdrop->vertices), sizeof corners);
 	xsdk_gpu_draw(XSDK_PRIMITIVE_TRIANGLE_LIST, CORNERS);
 }

@@ -16,7 +16,8 @@ int finish(int status);
 // Scene file, led by when. Returns whether it could look.
 bool check_pixels(const ExpectedPixels *pixels, const char *scene_name, uint32_t address, const char *when);
 // Row y of the frame the GPU has been asked to resolve to address: its left end's colour as 0xRRGGBB into left_rgb,
-// and how many of its pixels are argb's colour into count. False, with the failure logged, if it can't be read.
+// unless it's NULL, and how many of its pixels are argb's colour into count. False, with the failure logged, if it
+// can't be read.
 bool row_pixels(uint32_t address, uint32_t y, uint32_t argb, uint32_t *left_rgb, uint32_t *count);
 // Checks that the frame the GPU has been asked to resolve to address holds background_argb at the left end of row y,
 // and some pixels of text_argb along it, as text drawn across that row leaves: one check named name. Returns whether
