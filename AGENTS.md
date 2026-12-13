@@ -13,7 +13,11 @@ xsdk and its toolchain are set up on this machine.
   `splat_check.xex`), which holds every check, the Benchmark, the scripted screens run and the `VIEWER_BREAK` breaks.
 - `converter/`: runs on Fedora. Turns `.ply`/`.splat` into a console format: quantised, chunked, with LOD, **written
   big-endian**.
-- `assets/`: small test scenes only (`assets/test/`). Keep large datasets out of git.
+- `assets/`: small test scenes only (`assets/test/`). Keep large datasets out of git: the Sources in
+  `assets/sources/`, each with its `license.txt`, are ignored.
+- `tools/release.py`: builds the release zip, `dist/XenoSplat-<version>.zip` (both titles, the five bundled Scenes
+  converted from `assets/sources/`, the Check title's files, and the READMEs in `tools/release/`), and checks it;
+  `--check ZIP` checks one already written. The version is set once, in `viewer/CMakeLists.txt`'s `project()`.
 - `.scratch/`: tickets for this repo.
 
 ## Rules

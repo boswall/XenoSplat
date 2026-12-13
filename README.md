@@ -3,10 +3,21 @@
 A Gaussian splat viewer for the Xbox 360. It runs as a homebrew title on a softmodded console, built with
 [xsdk](https://github.com/xenosworks/xsdk), and draws with the console's Xenos GPU.
 
-**Status: early.** The viewer loads a Scene file and draws its splats correctly. The console's output matches a
-reference render, checked pixel by pixel. So far it draws only small test scenes, and its camera is fixed. Next come
-instanced drawing of many splats, a free-flying camera, CPU depth sorting, and conversion of real trained `.ply`
-scenes (`.scratch/splat-viewer/issues/`).
+**Status: 1.0.0.** XenoSplat browses a Scenes folder beside it, loads a Scene on a worker thread, and flies through
+it with the pad, sorting Splats on the CPU's spare hardware threads. A pause menu shows each Scene's credit and licence,
+and a Stats overlay its timings. BMX Bicycle (about 90,000 Splats) holds 60 fps; Scenes of millions of Splats load, and
+fly slowly.
+
+## Release
+
+```sh
+python3 tools/release.py        # writes and checks dist/XenoSplat-<version>.zip
+```
+
+It builds both titles, converts the five bundled Scenes from their Sources in `assets/sources/` (kept out of git, each
+with superspl.at's `license.txt`), and writes the folder a console owner copies: `default.xex`, `scenes/`, `tests/`
+(the Check title) and a `README.txt` covering installing, converting with `splatconv`, the buttons and each bundled
+Scene's credit. It then checks the zip: every file present, every bundled Scene readable with a licence.
 
 ## How it works
 
@@ -14,10 +25,10 @@ scenes (`.scratch/splat-viewer/issues/`).
   chunked and written big-endian, so the console reads them without swapping bytes. It also writes the test scenes
   and their reference renders, which the viewer's checks compare against. The format is described in
   `converter/FORMAT.md`.
-- **`viewer/`** (C17) is the console titles' drawing core and screens, and the two titles built from them: the
-  Viewer, XenoSplat (`viewer/app/`, `default.xex`), which browses the Scenes folder beside it and flies the Scene
-  chosen, and the Check title (`viewer/check/`), which holds the checks and the Benchmark. The vertex shader projects each splat to a screen-space ellipse, and the
-  pixel shader draws it as an alpha-blended Gaussian. The CPU's job is to sort
+- **`viewer/`** (C17) is the console titles' drawing core and screens, and the two titles built from them: the Viewer,
+  XenoSplat (`viewer/app/`, `default.xex`), which browses the Scenes folder beside it and flies the Scene chosen, and
+  the Check title (`viewer/check/`), which holds the checks and the Benchmark. The vertex shader projects each splat to
+  a screen-space ellipse, and the pixel shader draws it as an alpha-blended Gaussian. The CPU's job is to sort
   (`docs/adr/0002-gpu-projects-cpu-sorts.md`). Splats carry a base colour only, with no spherical harmonics
   (`docs/adr/0001-base-colour-only.md`).
 - **`assets/test/`** holds the small test scenes. Each comes as a `.ply` source, an `.xsplat` and the `.pixels` file
@@ -47,12 +58,10 @@ python3 -m venv .venv
 
 ## Running
 
-Copy the `.xex` to the console's hard disk, with an `.xsplat` beside it (or a `scene.txt` that names one). Then
-launch it from the dashboard's file browser and press Back to quit. If the Scene file has a `.pixels` file beside it,
-the viewer draws from that file's camera and checks the frame against it.
-
-The title writes its results to `splat_check.log` beside the `.xex`, and can also stream them to a PC over UDP.
-`docs/console-runs.md` covers the full loop: uploading over FTP, streaming the log, and reading the results.
+Copy the release's XenoSplat folder anywhere on the console's hard disk and launch `default.xex` from the dashboard's
+file browser; its `README.txt` has the buttons. The Check title, `tests/splat_check.xex`, writes its results to
+`splat_check.log` beside it and can stream them to a PC over UDP. `docs/console-runs.md` covers the development loop:
+uploading over FTP, streaming the log, and reading the results.
 
 Run from the hard disk, not a USB stick. On FAT32, writing the log is slow enough to spoil any timing.
 

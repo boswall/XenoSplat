@@ -12,3 +12,4 @@ assets/sources/
 *.egg-info/
 build-*/
 net_log/
+dist/
