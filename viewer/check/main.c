@@ -43,8 +43,6 @@ enum {
 	SPLASH_MS = 2000,
 	BUFFERS = 2,
 	SWAP_INTERVAL = 1,
-	// The Guide's first opening held a frame up 2.7 s (xsdk docs/HARDWARE.md, "The Guide, milestone 37").
-	BEGIN_TIMEOUT_MS = 5000,
 	FRAME_WIDTH = CORE_FRAME_WIDTH,
 	FRAME_HEIGHT = CORE_FRAME_HEIGHT,
 	SCENE_TXT_BYTES = 1024,
@@ -331,21 +329,12 @@ static void check_orbit(const Orbit *orbit, const Camera *start, float most_lean
 	check("the camera never rolled", most_lean <= max_level_error);
 }
 
-// Adds what a teardown's sorts did to the run's.
-static void add_sorts(SortCounts *sorts, SortCounts more)
-{
-	sorts->sorts += more.sorts;
-	sorts->overlapped += more.overlapped;
-	sorts->repeated += more.repeated;
-	sorts->stuck = sorts->stuck || more.stuck;
-}
-
 // Tears the Scene down, twice over, as a swap of Scenes may, and loads it again, adding its sorts to the run's. False,
 // with the failure logged as a FAIL and kept for the error screen, if it can't be loaded again.
 static bool reload_scene(Launch *launch, SortCounts *sorts)
 {
-	add_sorts(sorts, core_unload(launch->scene));
-	add_sorts(sorts, core_unload(launch->scene));
+	sort_counts_add(sorts, core_unload(launch->scene));
+	sort_counts_add(sorts, core_unload(launch->scene));
 	xsdk_log_write("splat: %s torn down twice; loading it again", launch->name);
 	return load_scene(launch);
 }
@@ -421,7 +410,7 @@ static bool draw_until_back(Launch *launch, const Core *core, bool text, Perf *p
 				wrap(launch->error, ERROR_COLUMNS, lines, sizeof lines);
 		}
 		uint32_t address;
-		const NTSTATUS status = xsdk_present_begin(&address, BEGIN_TIMEOUT_MS);
+		const NTSTATUS status = xsdk_present_begin(&address, CORE_BEGIN_TIMEOUT_MS);
 		if (!NT_SUCCESS(status)) {
 			xsdk_log_write("splat: xsdk_present_begin failed: 0x%08X", (unsigned)status);
 			break;
@@ -464,7 +453,8 @@ static bool draw_until_back(Launch *launch, const Core *core, bool text, Perf *p
 		else if (check_now && frame == 1)
 			checked = check_pixels(&launch->expected, launch->name, address, "");
 		else if (check_now)
-			check_pixels(&launch->expected, launch->name, address, returned ? "after Start, " : "after loading again, ");
+			check_pixels(
+				&launch->expected, launch->name, address, returned ? "after Start, " : "after loading again, ");
 		xsdk_present_end();
 	}
 	if (bench)
@@ -474,15 +464,14 @@ static bool draw_until_back(Launch *launch, const Core *core, bool text, Perf *p
 	return checked;
 }
 
-// A screens run (screens_run.h): text and presenting opened for it, and everything closed after. Returns whether it
-// ran to its end.
-static bool run_screens(Core *core)
+// A screens run (screens_run.h): text and presenting opened for it, and closed after. Returns whether it ran to its
+// end.
+static bool run_screens(const Core *core)
 {
 	NTSTATUS status = xsdk_text_open();
 	if (!NT_SUCCESS(status)) {
 		xsdk_log_write("splat: xsdk_text_open failed: 0x%08X", (unsigned)status);
 		check("a screens run has text to draw", false);
-		core_close(core);
 		return false;
 	}
 	uint32_t width = 0;
@@ -502,11 +491,6 @@ static bool run_screens(Core *core)
 	if (!ran)
 		check("the screens run ran to its end", false);
 	xsdk_text_close();
-	core_close(core);
-	status = xsdk_gpu_close();
-	if (!NT_SUCCESS(status))
-		xsdk_log_write("splat: xsdk_gpu_close failed: 0x%08X", (unsigned)status);
-	xsdk_log_write("splat: done");
 	return ran;
 }
 
@@ -526,8 +510,15 @@ int main(void)
 	status = core_open(&core);
 	if (!NT_SUCCESS(status))
 		return finish(1);
-	if (screens_run_asked())
-		return finish(run_screens(&core) ? 0 : 1);
+	if (screens_run_asked()) {
+		const bool ran = run_screens(&core);
+		core_close(&core);
+		status = xsdk_gpu_close();
+		if (!NT_SUCCESS(status))
+			xsdk_log_write("splat: xsdk_gpu_close failed: 0x%08X", (unsigned)status);
+		xsdk_log_write("splat: done");
+		return finish(ran ? 0 : 1);
+	}
 	// Big: the camera's constants and the Scene's state stay off the stack.
 	static Launch launch;
 	static CoreScene scene;
@@ -572,7 +563,7 @@ int main(void)
 	if ((launch.checking || !drawable) && !checked)
 		check("a frame was drawn and checked", false);
 	// The GPU finishes with the Scene's buffers and the workers stop before the memory they read and write is freed.
-	add_sorts(&sorts, core_unload(&scene));
+	sort_counts_add(&sorts, core_unload(&scene));
 	xsdk_present_close();
 	if (drawable) {
 		xsdk_log_write("splat: %u sorts, %u of them over a buffer a queued draw might read, %u for a camera already "

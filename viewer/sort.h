@@ -156,5 +156,7 @@ typedef struct {
 // Stops the workers and frees the scratch; safe on a Sorter that didn't open, and to call again. Gives what the sorts
 // did.
 SortCounts sorter_close(Sorter *sorter);
+// Adds what more sorts did to sorts: counts summed, stuck if either was.
+void sort_counts_add(SortCounts *sorts, SortCounts more);
 
 #endif

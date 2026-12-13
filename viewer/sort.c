@@ -653,3 +653,11 @@ SortCounts sorter_close(Sorter *sorter)
 	sorter->job_starts = NULL;
 	return counts;
 }
+
+void sort_counts_add(SortCounts *sorts, SortCounts more)
+{
+	sorts->sorts += more.sorts;
+	sorts->overlapped += more.overlapped;
+	sorts->repeated += more.repeated;
+	sorts->stuck = sorts->stuck || more.stuck;
+}

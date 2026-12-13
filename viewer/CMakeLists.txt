@@ -55,7 +55,8 @@ add_custom_target(build_info
 	VERBATIM)
 
 # The drawing core: loading a Scene, its sort, its frames and its teardown, for every title built here.
-add_library(splat_core STATIC core.c camera.c cull.c files.c flight.c perf.c scene.c screens.c sort.c wrap.c "${build_info}")
+add_library(splat_core STATIC
+	core.c camera.c cull.c files.c flight.c perf.c scene.c screens.c sort.c wrap.c "${build_info}")
 add_dependencies(splat_core build_info)
 target_include_directories(splat_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 set_target_properties(splat_core PROPERTIES C_STANDARD 17 C_EXTENSIONS ON)

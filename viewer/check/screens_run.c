@@ -50,7 +50,7 @@ bool screens_run_asked(void)
 
 // One frame under the pad: the screens' update, then their draw, resolved. The frame stays open for its checks, until
 // xsdk_present_end. False, with the failure logged, if the frame couldn't be begun.
-static bool frame(Run *run, uint16_t buttons, int16_t stick_y, bool exact, ScreensEvents *events)
+static bool draw_open_frame(Run *run, uint16_t buttons, int16_t stick_y, bool exact, ScreensEvents *events)
 {
 	ScreensInput input = { .pad = { .buttons = buttons, .thumb_ly = stick_y }, .seconds = run->seconds };
 	run->seconds += frame_seconds;
@@ -67,10 +67,10 @@ static bool frame(Run *run, uint16_t buttons, int16_t stick_y, bool exact, Scree
 	return true;
 }
 
-// A frame nothing checks.
+// A frame nothing checks, ended.
 static bool tick(Run *run, uint16_t buttons, int16_t stick_y, ScreensEvents *events)
 {
-	if (!frame(run, buttons, stick_y, false, events))
+	if (!draw_open_frame(run, buttons, stick_y, false, events))
 		return false;
 	xsdk_present_end();
 	return true;
@@ -82,32 +82,34 @@ static bool press(Run *run, uint16_t buttons, ScreensEvents *events)
 	return tick(run, buttons, 0, events) && tick(run, 0, 0, NULL);
 }
 
-// The screens on a folder with no Scene file: missing says whether it's there. Checks the state, the message drawn,
-// and that Back ends the screens. False if a frame couldn't be begun.
-static bool run_no_scenes(Run *run, const Core *core, const char *folder, bool missing)
+// The screens on a folder with no Scene file, whose message should start with opening and name the folder: checks the
+// message's words and its pixels, and that Back ends the screens. False if a frame couldn't be begun.
+static bool run_no_scenes(Run *run, const Core *core, const char *folder, const char *opening)
 {
 	screens_open(&run->screens, core, folder);
-	// The first frame shows eDRAM as it was; the next is the browser's.
-	if (!tick(run, 0, 0, NULL) || !frame(run, 0, 0, false, NULL))
-		return false;
-	char where[FILES_NAME_BYTES + 64];
-	files_where(folder, where, sizeof where);
-	xsdk_log_write("splat: the browser on %s, which is %s", where, missing ? "missing" : "empty");
 	char name[160];
-	snprintf(name, sizeof name, "the browser on %s lists nothing and knows it's %s", folder,
-		missing ? "missing" : "there");
-	check(name, screens_list(&run->screens)->count == 0 && run->screens.folder_missing == missing);
-	snprintf(name, sizeof name, "the browser on %s shows its message", folder);
-	const bool looked = check_text_row(run->address, SCREENS_LIST_TOP + SCREENS_ROW / 2, SCREENS_BACKGROUND_ARGB,
-		SCREENS_TEXT_ARGB, name);
-	xsdk_present_end();
+	// The first frame shows eDRAM as it was; the next is the browser's.
+	bool ran = tick(run, 0, 0, NULL) && draw_open_frame(run, 0, 0, false, NULL);
+	if (ran) {
+		char message[512];
+		screens_message(&run->screens, message, sizeof message);
+		xsdk_log_write("splat: the browser on %s says: %s", folder, message);
+		snprintf(name, sizeof name, "the browser on %s lists nothing and says \"%s\", naming the folder", folder,
+			opening);
+		check(name, screens_list(&run->screens)->count == 0 && strncmp(message, opening, strlen(opening)) == 0 &&
+				strstr(message, folder) != NULL);
+		snprintf(name, sizeof name, "the browser on %s shows its message", folder);
+		ran = check_text_row(run->address, SCREENS_LIST_TOP + SCREENS_ROW / 2, SCREENS_BACKGROUND_ARGB,
+			SCREENS_TEXT_ARGB, name);
+		xsdk_present_end();
+	}
 	ScreensEvents events;
-	if (!looked || !press(run, INPUT_GAMEPAD_BACK, &events))
-		return false;
-	snprintf(name, sizeof name, "Back in the browser on %s ends the screens", folder);
-	check(name, events.ended);
+	if (ran && (ran = press(run, INPUT_GAMEPAD_BACK, &events))) {
+		snprintf(name, sizeof name, "Back in the browser on %s ends the screens", folder);
+		check(name, events.ended);
+	}
 	screens_close(&run->screens);
-	return true;
+	return ran;
 }
 
 // Checks the browser's list of the Scenes folder against scenes_order.
@@ -120,24 +122,36 @@ static void check_order(const Run *run)
 		ordered = ordered && i < SCENES_COUNT && strcmp(list->names[i], scenes_order[i]) == 0;
 	}
 	check("the browser lists scenes/'s Scene files alone, in order of name with case ignored", ordered);
-	check("the browser highlights its first entry", screens_highlighted(&run->screens) == 0);
+}
+
+// Draws a frame and checks, by its pixels, that the browser highlights the list's entry: its row holds the highlight's
+// colour. False if the frame couldn't be begun or read.
+static bool check_highlight(Run *run, uint32_t entry, const char *name)
+{
+	if (!draw_open_frame(run, 0, 0, false, NULL))
+		return false;
+	const uint32_t y = SCREENS_LIST_TOP + entry * SCREENS_ROW + SCREENS_ROW / 2;
+	const bool looked = check_text_row(run->address, y, SCREENS_BACKGROUND_ARGB, SCREENS_HIGHLIGHT_ARGB, name);
+	xsdk_present_end();
+	return looked;
 }
 
 // Moves through the list: the D-pad and the left stick an entry each, the shoulders a page, stopping at the ends; and
 // leaves LOADED_ENTRY highlighted. False if a frame couldn't be begun.
 static bool run_moves(Run *run)
 {
-	if (!press(run, INPUT_GAMEPAD_DPAD_DOWN, NULL) || !tick(run, 0, -FULL_STICK, NULL) || !tick(run, 0, 0, NULL))
+	if (!check_highlight(run, 0, "the browser highlights its first entry"))
 		return false;
-	check("the D-pad and the left stick each move one entry", screens_highlighted(&run->screens) == 2);
-	if (!press(run, INPUT_GAMEPAD_RIGHT_SHOULDER, NULL))
+	if (!press(run, INPUT_GAMEPAD_DPAD_DOWN, NULL) || !tick(run, 0, -FULL_STICK, NULL) || !tick(run, 0, 0, NULL) ||
+		!check_highlight(run, 2, "the D-pad and the left stick each move one entry"))
 		return false;
-	check("a shoulder button moves a page, stopping at the list's end",
-		screens_highlighted(&run->screens) == SCENES_COUNT - 1);
-	if (!press(run, INPUT_GAMEPAD_LEFT_SHOULDER, NULL))
+	// The list is shorter than a page, so a page's move stops at its end; this can't tell a page from the end.
+	if (!press(run, INPUT_GAMEPAD_RIGHT_SHOULDER, NULL) ||
+		!check_highlight(run, SCENES_COUNT - 1, "a shoulder button moves a page, stopping at the list's end"))
 		return false;
-	check("the other shoulder button moves a page back, stopping at the list's start",
-		screens_highlighted(&run->screens) == 0);
+	if (!press(run, INPUT_GAMEPAD_LEFT_SHOULDER, NULL) ||
+		!check_highlight(run, 0, "the other shoulder button moves a page back, stopping at the list's start"))
+		return false;
 	for (uint32_t i = 0; i < LOADED_ENTRY; i++)
 		if (!press(run, INPUT_GAMEPAD_DPAD_DOWN, NULL))
 			return false;
@@ -168,13 +182,11 @@ static bool run_load(Run *run)
 	snprintf(path, sizeof path, "%s/%s", scenes_folder, scenes_order[LOADED_ENTRY]);
 	if (ran) {
 		xsdk_log_write("splat: A loaded %s", scene ? scene->name : "nothing");
-		check("A in the browser loads the highlighted Scene and flies it",
-			events.loaded && scene && strcmp(scene->name, path) == 0 &&
-				screens_screen(&run->screens) == SCREEN_FLYING);
+		check("A in the browser loads the highlighted Scene", events.loaded && scene && strcmp(scene->name, path) == 0);
 	}
 	for (uint32_t i = 0; ran && i < FLY_FRAMES; i++)
 		ran = tick(run, 0, FULL_STICK, NULL);
-	if (ran && scene && (ran = frame(run, INPUT_GAMEPAD_START, 0, true, NULL))) {
+	if (ran && scene && (ran = draw_open_frame(run, INPUT_GAMEPAD_START, 0, true, NULL))) {
 		ran = check_pixels(&expected, path, run->address, "the browser's A, then Start: ");
 		xsdk_present_end();
 	}
@@ -187,9 +199,10 @@ bool screens_run(const Core *core)
 	// Static: the Screens hold the Scene's state.
 	static Run run;
 	xsdk_log_write("splat: a screens run, scripted, with a clock stepped %.4f s a frame", frame_seconds);
-	if (!run_no_scenes(&run, core, "screens_missing", true))
+	if (!run_no_scenes(&run, core, "screens_missing", "There's no Scenes folder at"))
 		return false;
-	if (!NT_SUCCESS(files_make_folder("screens_empty")) || !run_no_scenes(&run, core, "screens_empty", false))
+	if (!NT_SUCCESS(files_make_folder("screens_empty")) ||
+		!run_no_scenes(&run, core, "screens_empty", "There are no Scene files in"))
 		return false;
 	screens_open(&run.screens, core, scenes_folder);
 	bool ran = tick(&run, 0, 0, NULL) && tick(&run, 0, 0, NULL);

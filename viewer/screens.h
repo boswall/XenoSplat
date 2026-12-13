@@ -12,6 +12,7 @@
 #define SPLAT_SCREENS_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "core.h"
@@ -63,9 +64,10 @@ typedef struct {
 	const Core *core;
 	char folder[FILES_NAME_BYTES];
 	Screen screen;
-	// The browser: the Scenes folder's Scene files, whether it was there, the entry highlighted and the first shown.
+	// The browser: the Scenes folder's Scene files, how listing it went (STATUS_OBJECT_PATH_NOT_FOUND if it isn't
+	// there), the entry highlighted and the first shown.
 	FilesList list;
-	bool folder_missing;
+	NTSTATUS list_status;
 	uint32_t highlighted;
 	uint32_t first_shown;
 	// The direction held to move through the list, -1, 0 or 1 entries or pages, and when it next moves again.
@@ -100,10 +102,10 @@ uint32_t screens_background(const Screens *screens);
 // Tears down the Scene loaded, if any, and frees the list. Gives what the sorts of every Scene loaded did.
 SortCounts screens_close(Screens *screens);
 
-// What the screens show, for the Check title: the screen, the browser's list, and the Scene loaded (NULL for none).
-Screen screens_screen(const Screens *screens);
+// What the screens show, for the Check title: the browser's list, the message the browser shows in place of an empty
+// one (into text, unwrapped; empty when there's a list), and the Scene loaded (NULL for none).
 const FilesList *screens_list(const Screens *screens);
-uint32_t screens_highlighted(const Screens *screens);
+void screens_message(const Screens *screens, char *text, size_t bytes);
 const CoreScene *screens_scene(const Screens *screens);
 
 #endif

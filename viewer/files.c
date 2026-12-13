@@ -1,6 +1,7 @@
 #include "files.h"
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -159,7 +160,10 @@ static NTSTATUS each_file(const char *path, const char *suffix, void (*found)(vo
 		}
 		for (uint32_t at = 0;;) {
 			const FILE_DIRECTORY_INFORMATION *const entry = (const FILE_DIRECTORY_INFORMATION *)(entries + at);
+			// A name that would run past the buffer is the driver's garbage too.
 			const uint32_t length = entry->file_name_length;
+			if (length > sizeof entries - at - offsetof(FILE_DIRECTORY_INFORMATION, file_name))
+				break;
 			if (!(entry->attributes & FILE_ATTRIBUTE_DIRECTORY) && ends_with(entry->file_name, length, suffix))
 				found(context, entry->file_name, length);
 			const uint32_t next = entry->next_entry_offset;

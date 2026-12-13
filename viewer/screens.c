@@ -3,9 +3,9 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "wrap.h"
 #include "xsdk/gpu.h"
 #include "xsdk/log.h"
-#include "wrap.h"
 #include "xsdk/text.h"
 
 enum {
@@ -44,8 +44,8 @@ static void enter_browser(Screens *screens)
 {
 	files_list_free(&screens->list);
 	const NTSTATUS status = files_list(screens->folder, ".xsplat", &screens->list);
-	screens->folder_missing = status == STATUS_OBJECT_PATH_NOT_FOUND;
-	if (!NT_SUCCESS(status) && !screens->folder_missing)
+	screens->list_status = status;
+	if (!NT_SUCCESS(status) && status != STATUS_OBJECT_PATH_NOT_FOUND)
 		xsdk_log_write("splat: the Scenes folder %s couldn't be listed: 0x%08X", screens->folder, (unsigned)status);
 	screens->highlighted = 0;
 	screens->first_shown = 0;
@@ -83,22 +83,14 @@ static void move(Screens *screens, int32_t step)
 		screens->first_shown = screens->highlighted - LIST_ROWS + 1;
 }
 
-// Adds what a teardown's sorts did to what came before.
-static void add_sorts(SortCounts *sorts, SortCounts more)
-{
-	sorts->sorts += more.sorts;
-	sorts->overlapped += more.overlapped;
-	sorts->repeated += more.repeated;
-	sorts->stuck = sorts->stuck || more.stuck;
-}
-
 // Loads the Scene file at entry, tearing down the Scene loaded first, and flies from its Start camera. False, with the
-// failure logged, if it can't be loaded.
+// failure logged, if it can't be loaded. Tearing down first is for now: ticket 05 keeps the Scene being flown until
+// the new one has loaded (spec, "Viewer screens").
 static bool load(Screens *screens, uint32_t entry)
 {
 	char path[SCREENS_PATH_BYTES];
 	snprintf(path, sizeof path, "%s/%s", screens->folder, screens->list.names[entry]);
-	add_sorts(&screens->sorts, core_unload(&screens->scene));
+	sort_counts_add(&screens->sorts, core_unload(&screens->scene));
 	char error[CORE_ERROR_BYTES];
 	if (!core_load(&screens->scene, path, error)) {
 		xsdk_log_write("splat: %s", error);
@@ -188,14 +180,29 @@ ScreensEvents screens_update(Screens *screens, const ScreensInput *input)
 	return events;
 }
 
-// The message for a missing or empty Scenes folder: where the title looked, and what to put there.
-static void draw_message(const Screens *screens)
+void screens_message(const Screens *screens, char *text, size_t bytes)
 {
+	text[0] = '\0';
+	if (screens->list.count)
+		return;
 	char where[FILES_NAME_BYTES + 64];
 	files_where(screens->folder, where, sizeof where);
+	const NTSTATUS status = screens->list_status;
+	if (status == STATUS_OBJECT_PATH_NOT_FOUND)
+		snprintf(text, bytes, "There's no Scenes folder at %s. Make it, put .xsplat Scene files in it, then start "
+							  "XenoSplat again.", where);
+	else if (!NT_SUCCESS(status))
+		snprintf(text, bytes, "The Scenes folder at %s couldn't be read (0x%08X).", where, (unsigned)status);
+	else
+		snprintf(text, bytes, "There are no Scene files in %s. Put .xsplat Scene files in it, then start XenoSplat "
+							  "again.", where);
+}
+
+// The message for a missing, unreadable or empty Scenes folder: where the title looked, and what to do.
+static void draw_message(const Screens *screens)
+{
 	char text[MESSAGE_BYTES];
-	snprintf(text, sizeof text, "%s %s Put .xsplat Scene files in it, then start XenoSplat again.",
-		screens->folder_missing ? "There's no Scenes folder at" : "There are no Scene files in", where);
+	screens_message(screens, text, sizeof text);
 	char lines[MESSAGE_BYTES + MESSAGE_BYTES / COLUMNS + 1];
 	wrap(text, COLUMNS, lines, sizeof lines);
 #ifdef VIEWER_BREAK_MESSAGE
@@ -261,24 +268,14 @@ uint32_t screens_background(const Screens *screens)
 
 SortCounts screens_close(Screens *screens)
 {
-	add_sorts(&screens->sorts, core_unload(&screens->scene));
+	sort_counts_add(&screens->sorts, core_unload(&screens->scene));
 	files_list_free(&screens->list);
 	return screens->sorts;
-}
-
-Screen screens_screen(const Screens *screens)
-{
-	return screens->screen;
 }
 
 const FilesList *screens_list(const Screens *screens)
 {
 	return &screens->list;
-}
-
-uint32_t screens_highlighted(const Screens *screens)
-{
-	return screens->highlighted;
 }
 
 const CoreScene *screens_scene(const Screens *screens)

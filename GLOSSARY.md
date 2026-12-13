@@ -65,6 +65,16 @@ _Avoid_: app, player, final build
 The `scenes` folder beside the **Viewer**: the only place it lists **Scene files** from.
 _Avoid_: library, scene directory
 
+**Browser**:
+The **Viewer**'s first screen: the **Scene files** in the **Scenes folder**, one highlighted, to choose one to fly.
+_Avoid_: file picker, menu, library
+
+**Screens**:
+What the **Viewer** shows and how its buttons act, as one module taking the pad and the time from its caller:
+the **Browser**, flying, and later the loading screen, pause menu and info page. The **Check title** drives it with a
+script.
+_Avoid_: UI, states, scene manager
+
 **Check title**:
 The title that proves the **Viewer**'s drawing on the console: it runs the **Test scenes**' checks and the
 **Benchmark**, and is built with the **Viewer**'s drawing code.

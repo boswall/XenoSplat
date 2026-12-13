@@ -22,8 +22,6 @@ enum {
 	SPLASH_MS = 2000,
 	BUFFERS = 2,
 	SWAP_INTERVAL = 1,
-	// The Guide's first opening held a frame up 2.7 s (xsdk docs/HARDWARE.md, "The Guide, milestone 37").
-	BEGIN_TIMEOUT_MS = 5000,
 };
 
 // The Scenes folder, beside the title.
@@ -49,7 +47,7 @@ static bool run(Screens *screens)
 				(unsigned)((after_us - before_us) / 1000));
 		}
 		uint32_t address;
-		const NTSTATUS status = xsdk_present_begin(&address, BEGIN_TIMEOUT_MS);
+		const NTSTATUS status = xsdk_present_begin(&address, CORE_BEGIN_TIMEOUT_MS);
 		if (!NT_SUCCESS(status)) {
 			xsdk_log_write("splat: xsdk_present_begin failed: 0x%08X", (unsigned)status);
 			return false;

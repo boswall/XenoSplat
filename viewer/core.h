@@ -22,6 +22,9 @@
 enum {
 	CORE_FRAME_WIDTH = 1280,
 	CORE_FRAME_HEIGHT = 720,
+	// How long a title waits for a frame to begin: the Guide's first opening held one up 2.7 s (xsdk
+	// docs/HARDWARE.md, "The Guide, milestone 37").
+	CORE_BEGIN_TIMEOUT_MS = 5000,
 	// A load failure in words: what failed, the reason and the status.
 	CORE_ERROR_BYTES = FILES_NAME_BYTES + SCENE_REASON_BYTES + 64,
 };
