@@ -89,25 +89,6 @@ def psnr(a: np.ndarray, b: np.ndarray) -> float:
     return float("inf") if mse == 0 else float(10 * np.log10(255.0 ** 2 / mse))
 
 
-# What superspl.at's license.txt calls each field it gives, and the Scene info key it goes to. License URL joins the
-# licence.
-_LICENSE_TXT = {"Title": "title", "Author": "author", "Source": "source", "License": "licence"}
-
-
-def read_license_txt(path: Path) -> dict[str, str]:
-    """The Scene info a superspl.at license.txt gives: its Title, Author, Source, and License with its License URL.
-    Other lines are ignored."""
-    given = {}
-    for line in Path(path).read_text(encoding="utf-8").splitlines():
-        name, colon, value = line.partition(":")
-        if colon and value.strip():
-            given[name.strip()] = value.strip()
-    info = {key: given[name] for name, key in _LICENSE_TXT.items() if name in given}
-    if "License URL" in given:
-        info["licence"] = f"{info['licence']}, {given['License URL']}" if "licence" in info else given["License URL"]
-    return info
-
-
 def _count(n: int, noun: str) -> str:
     return f"{n:,} {noun}{'' if n == 1 else 's'}"
 

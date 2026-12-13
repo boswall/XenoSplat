@@ -109,6 +109,13 @@ def _dropped_layout(data):
     # The length claims 4000 bytes, which runs past this small file's end.
     (lambda d: d[:20] + (4000).to_bytes(4, "big") + d[24:], "runs past the file's end"),
     (lambda d: d[:20] + (4097).to_bytes(4, "big") + d[24:], "over the 4096"),
+    # The newline ending the title's line made a carriage return.
+    (lambda d: d[:80 + d[80:].index(b"\n")] + b"\r" + d[80 + d[80:].index(b"\n") + 1:], "carriage return"),
+    # The title's line starting with a capital, so not `key: value`.
+    (lambda d: d[:80] + b"T" + d[81:], "isn't `key: value`"),
+    # The last byte of the text, its newline, made a space: the last line has no newline.
+    (lambda d: d[:80 + int.from_bytes(d[20:24], "big") - 1] + b" " + d[80 + int.from_bytes(d[20:24], "big"):],
+     "no newline"),
     # A length a byte too long takes in a padding zero.
     (lambda d: d[:20] + (int.from_bytes(d[20:24], "big") + 1).to_bytes(4, "big") + d[24:], "NUL"),
 ])
@@ -134,4 +141,12 @@ def test_scene_info_over_4096_bytes_is_refused_saying_how_big_it_is(tmp_path):
     scene.info = {"attribution": "x" * 4090}  # "attribution: " and the newline make 4104
 
     with pytest.raises(SceneFileError, match="4,104 bytes, over the 4,096"):
+        write_scene_file(scene, tmp_path / "s.xsplat")
+
+
+def test_scene_info_that_cant_be_utf_8_is_refused_when_written(tmp_path):
+    scene = _random_scene(3)
+    scene.info = {"title": "half a surrogate pair \ud800"}
+
+    with pytest.raises(SceneFileError, match="can't be written as UTF-8"):
         write_scene_file(scene, tmp_path / "s.xsplat")

@@ -87,6 +87,35 @@ static bool utf8_text(const uint8_t *text, uint32_t bytes, uint32_t *at)
 	return true;
 }
 
+// Whether UTF-8 text is Scene info's lines (converter/FORMAT.md): each ended by a newline, with no carriage return,
+// each `key: value` with a key of lower-case letters and underscores, or after the first a value's next line, starting
+// with a space. False with the number of the first line that isn't, from 1, in line.
+static bool info_lines(const uint8_t *text, uint32_t bytes, uint32_t *line)
+{
+	*line = 1;
+	if (bytes == 0 || text[bytes - 1] != '\n')
+		return false;
+	for (uint32_t i = 0; i < bytes; (*line)++) {
+		uint32_t end = i;
+		while (text[end] != '\n') {
+			if (text[end] == '\r')
+				return false;
+			end++;
+		}
+		if (text[i] == ' ' && *line > 1) {
+			i = end + 1;
+			continue;
+		}
+		uint32_t at = i;
+		while (at < end && ((text[at] >= 'a' && text[at] <= 'z') || text[at] == '_'))
+			at++;
+		if (at == i || end - at < 2 || text[at] != ':' || text[at + 1] != ' ')
+			return false;
+		i = end + 1;
+	}
+	return true;
+}
+
 // Checks the Scene info the header says follows it, and its padding. False with the reason why.
 static bool check_info(const uint8_t *data, uint32_t bytes, uint32_t info_bytes, char reason[SCENE_REASON_BYTES])
 {
@@ -111,6 +140,10 @@ static bool check_info(const uint8_t *data, uint32_t bytes, uint32_t info_bytes,
 	uint32_t at = 0;
 	if (!utf8_text(data + SCENE_HEADER_BYTES, info_bytes, &at)) {
 		snprintf(reason, SCENE_REASON_BYTES, "Scene info isn't UTF-8 text (byte %u)", (unsigned)at);
+		return false;
+	}
+	if (!info_lines(data + SCENE_HEADER_BYTES, info_bytes, &at)) {
+		snprintf(reason, SCENE_REASON_BYTES, "Scene info line %u isn't `key: value` ended by a newline", (unsigned)at);
 		return false;
 	}
 	for (uint32_t i = info_bytes; i < padded(info_bytes); i++) {

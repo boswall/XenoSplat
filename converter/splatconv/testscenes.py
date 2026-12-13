@@ -13,7 +13,7 @@ from splatconv.pixels_file import write_expected_pixels
 from splatconv.quaternion import about
 from splatconv.render import reference_pixels
 from splatconv.scene import Scene
-from splatconv.scene_file import DEFAULT_CHUNK_SIZE, read_scene_file, write_scene_file
+from splatconv.scene_file import DEFAULT_CHUNK_SIZE, HEADER, chunks_offset, read_scene_file, write_scene_file
 from splatconv.scene_info import for_scene
 
 
@@ -206,8 +206,8 @@ CONVERTED = date(2026, 12, 13)
 
 
 def _chunks_offset(good: bytes) -> int:
-    """Where a Scene file's Chunks start: after the header and its Scene info, padded to 16 bytes."""
-    return 80 + -(-int.from_bytes(good[20:24], "big") // 16) * 16
+    """Where a Scene file's Chunks start, from the Scene info's length in its header."""
+    return chunks_offset(int(np.frombuffer(good, HEADER, count=1)[0]["info_bytes"]))
 
 
 # Broken Scene files, each the one-Splat Scene file damaged in one way, so that the title's load failures can be run.

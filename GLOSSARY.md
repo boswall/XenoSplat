@@ -34,8 +34,9 @@ and later the unit of LOD and streaming.
 _Avoid_: block, cell, node, page
 
 **Scene info**:
-What a **Scene file** says about where its **Scene** came from: its title, author, source and licence. It travels inside
-the **Scene file**, so the licence can't be separated from the **Splats** it covers.
+What a **Scene file** says about where its **Scene** came from: its title, author, source, licence and attribution,
+and how and when it was converted. It travels inside the **Scene file**, so the licence can't be separated from the
+**Splats** it covers.
 _Avoid_: metadata, credits, attribution (alone)
 
 **Start camera**:

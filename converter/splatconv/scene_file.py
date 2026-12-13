@@ -43,12 +43,13 @@ def _padded(info_bytes: int) -> int:
     return -(-info_bytes // 16) * 16
 
 
-def _chunks_offset(info_bytes: int) -> int:
+def chunks_offset(info_bytes: int) -> int:
+    """Where a Scene file's Chunks start: after the header and its Scene info of info_bytes, padded to 16 bytes."""
     return HEADER.itemsize + _padded(info_bytes)
 
 
 def _splats_offset(info_bytes: int, chunk_count: int) -> int:
-    return _chunks_offset(info_bytes) + chunk_count * CHUNK.itemsize
+    return chunks_offset(info_bytes) + chunk_count * CHUNK.itemsize
 
 
 class SceneFileError(Exception):
@@ -162,19 +163,19 @@ def read_scene_file(path: Path) -> Scene:
     if info_bytes > scene_info.MAX_BYTES:
         raise SceneFileError(f"{path}: Scene info of {info_bytes} bytes, over the {scene_info.MAX_BYTES} a Scene "
                              "file holds")
-    if len(data) < _chunks_offset(info_bytes):
+    if len(data) < chunks_offset(info_bytes):
         raise SceneFileError(f"{path}: Scene info of {info_bytes} bytes runs past the file's end")
     try:
         info = scene_info.decode(data[HEADER.itemsize:HEADER.itemsize + info_bytes])
     except SceneInfoError as e:
         raise SceneFileError(f"{path}: {e}") from None
-    if any(data[HEADER.itemsize + info_bytes:_chunks_offset(info_bytes)]):
+    if any(data[HEADER.itemsize + info_bytes:chunks_offset(info_bytes)]):
         raise SceneFileError(f"{path}: the padding after the Scene info isn't zeros")
     expected = _splats_offset(info_bytes, chunk_count) + n * SPLAT.itemsize
     if len(data) != expected:
         raise SceneFileError(f"{path}: {len(data)} bytes, the header says {expected}")
 
-    chunks = np.frombuffer(data, CHUNK, count=chunk_count, offset=_chunks_offset(info_bytes))
+    chunks = np.frombuffer(data, CHUNK, count=chunk_count, offset=chunks_offset(info_bytes))
     for c, chunk in enumerate(chunks):
         first, count = int(chunk["first_splat"]), int(chunk["splat_count"])
         if first != c * chunk_size or count != min(chunk_size, n - first):

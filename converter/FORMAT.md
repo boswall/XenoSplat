@@ -51,8 +51,8 @@ UTF-8 text with no NUL, one `key: value` a line, each line ended by a newline (`
 letters and underscores; a colon and one space follow it. A value continues onto the next line when that line starts
 with a space: the reader drops that one space and joins the lines with a newline. Zeros follow the text up to the next
 16 bytes. A reader rejects Scene info of 0 bytes (the dropped layout) or over 4096, Scene info that runs past the
-file's end, text that isn't UTF-8 or holds a NUL, and padding that isn't zeros; the converter's reader also rejects a
-line that isn't `key: value`.
+file's end, text that isn't UTF-8 or holds a NUL or a carriage return, a line that isn't `key: value` (or, after the
+first, a continuation), a last line with no newline, and padding that isn't zeros.
 
 | Key           | Value                                                                                       |
 |---------------|---------------------------------------------------------------------------------------------|
