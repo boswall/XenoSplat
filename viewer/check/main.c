@@ -536,7 +536,7 @@ int main(void)
 	bool timed = false;
 	if (drawable && !launch.checking) {
 		const uint32_t bench_frames = launch.bench_seconds ? (launch.bench_seconds + 1) * REFRESH_HZ : 0;
-		timed = NT_SUCCESS(perf_open(&perf, scene.splat_count, bench_frames));
+		timed = NT_SUCCESS(perf_open(&perf, scene.splat_count, bench_frames, true));
 		if (timed && bench_frames)
 			xsdk_log_write("splat: a Benchmark, one bench: line at its end");
 		else if (bench_frames)

@@ -587,7 +587,7 @@ int32_t sorter_frame(Sorter *sorter, const Camera *camera, bool exact, uint32_t 
 	}
 	float forward[3];
 	forward_of(camera, forward);
-	cull_chunks(sorter->boxes, sorter->chunk_count, camera, sorter->visible);
+	sorter->chunks_visible = cull_chunks(sorter->boxes, sorter->chunk_count, camera, sorter->visible);
 	if (!sorter->busy && wants_sort(sorter, forward, exact))
 		ask_for_sort(sorter, forward, exact || sorter->drawing < 0);
 	// Nothing to draw yet, or a check that needs this camera's order: wait for the sort under way. One that began before

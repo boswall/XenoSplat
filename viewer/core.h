@@ -132,6 +132,9 @@ void core_start_camera(const CoreScene *scene, Camera *camera);
 uint32_t core_draw(const Core *core, CoreScene *scene, const Camera *camera, const float *constants, bool exact,
 	SortTaken *taken);
 
+// The Chunks the last frame drawn could see, and the Scene's Chunks.
+void core_chunks(const CoreScene *scene, uint32_t *visible, uint32_t *count);
+
 // Tears the Scene down: waits for the GPU to pass every draw queued so far, stops the sort's workers, then frees its
 // memory. Safe on a CoreScene that holds no Scene, and to call again. Gives what its sorts did; zeroes when it held
 // none.

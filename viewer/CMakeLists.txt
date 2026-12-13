@@ -49,11 +49,18 @@ project(splat VERSION 1.0.0 LANGUAGES C)
 #   glyphs      characters the font lacks drawn as its box, not "?" (Overlap's attribution row fails)
 #   credit      the credit shows only after its five seconds (both credit checks fail)
 #   neighbour   the rows under the browser's list describe the entry after the one highlighted (their six checks fail)
+#   cycle       Back while flying skips a Stats overlay level
+#   off         the overlay's off level shows the frame rate
+#   unsaved     the overlay's level isn't written to settings.txt
+#   default     a missing settings.txt, or one holding anything else, means the frame rate, not off
+#   forget      settings.txt isn't read, so the overlay always starts off
+#   short       the overlay's everything level shows the frame rate alone
 set(VIEWER_BREAK "" CACHE STRING
 	"Break the drawing core or the Check title on purpose: a list of the breaks above; empty for none")
 set(breaks focal heading quaternion dilation start pitch roll sort follow still fence bench cull reach workers reload
 	layout order message select back pause resume home info open dim quit leak loading blocking keep failure
-	dropped retry detail licence glyphs credit neighbour)
+	dropped retry detail licence glyphs credit neighbour cycle off unsaved default forget
+	short)
 foreach(break_name IN LISTS VIEWER_BREAK)
 	if(NOT break_name IN_LIST breaks)
 		message(FATAL_ERROR "VIEWER_BREAK=${VIEWER_BREAK}: ${break_name} isn't one of ${breaks}")
@@ -76,8 +83,8 @@ add_custom_target(build_info
 
 # The drawing core: loading a Scene, its sort, its frames and its teardown, for every title built here.
 add_library(splat_core STATIC
-	backdrop.c core.c camera.c glyphs.c load.c cull.c files.c flight.c perf.c scene.c screens.c sort.c wrap.c
-	"${build_info}")
+	backdrop.c core.c camera.c glyphs.c load.c cull.c files.c flight.c perf.c scene.c screens.c settings.c sort.c
+	wrap.c "${build_info}")
 add_dependencies(splat_core build_info)
 target_include_directories(splat_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 set_target_properties(splat_core PROPERTIES C_STANDARD 17 C_EXTENSIONS ON)

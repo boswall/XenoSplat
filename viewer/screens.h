@@ -10,7 +10,8 @@
 //   and a progress bar. The Scene being flown stays loaded until the new one has; if memory can't hold both, it's
 //   dropped and the load tried again. A load that fails goes back to the browser, which says why, and whether the
 //   Scene being flown was dropped.
-// - Flying: Start opens the pause menu; the sticks, triggers and left stick click fly as flight.h says.
+// - Flying: Start opens the pause menu; Back steps the Stats overlay to its next level, off, frame rate, everything,
+//   and writes it to the settings file (settings.h); the sticks, triggers and left stick click fly as flight.h says.
 // - Pause menu, over the flight's last frame, kept and dimmed, with the sort's workers idle: A chooses the entry
 //   highlighted (ScreensMenuEntry); B or Start resumes; the D-pad or left stick moves one entry, a shoulder button to
 //   the first or last.
@@ -21,6 +22,12 @@
 // that one file. For five seconds after each load the credit, "title · author · licence" (the title alone when the
 // Scene gives no licence), shows in the bottom left corner, fading over its last second. Characters the font lacks
 // show as "?" (glyphs.h).
+//
+// The Stats overlay, at the font's own size in the top left corner, from the caller's Perf, which the screens tell of
+// each flight frame's Splats and sorts: at the frame rate level, the frames a second; at everything, as well, frame,
+// GPU, sort and copy times as median and 99th percentile over the last PERF_PERIOD_S seconds, vblanks missed, Splats
+// visible out of the Scene's, Chunks drawn out of its, sorts a second, the camera's position, memory in use and the
+// build. It's read from the settings file when the screens open, and its figures change twice a second.
 //
 // Every call is the drawing thread's: loading makes GPU calls, and the GPU layer holds no locks.
 #ifndef SPLAT_SCREENS_H
@@ -35,6 +42,8 @@
 #include "files.h"
 #include "flight.h"
 #include "load.h"
+#include "perf.h"
+#include "settings.h"
 #include "xsdk/kernel.h"
 
 enum {
@@ -75,6 +84,12 @@ enum {
 	// Room for "folder/name" from any folder and name, though the listing keeps only those whose path fits
 	// FILES_NAME_BYTES.
 	SCREENS_PATH_BYTES = 2 * FILES_NAME_BYTES + 1,
+	// The Stats overlay: its rows at the font's own size from the safe area's top left corner, at the frame rate level
+	// the first alone, and its text. Its colour is no Scene's background, so a check can tell its pixels.
+	SCREENS_OVERLAY_ROW = 20,
+	SCREENS_OVERLAY_ROWS = 8,
+	SCREENS_OVERLAY_BYTES = 1024,
+	SCREENS_OVERLAY_ARGB = 0xFFE8F0A0,
 };
 
 // What the screens are given each frame: the pad, as any connected controller holds it, and the time in seconds from
@@ -116,6 +131,14 @@ typedef enum {
 typedef struct {
 	const Core *core;
 	char folder[FILES_NAME_BYTES];
+	// The settings file, and the Perf that times the caller's frames.
+	char settings[FILES_NAME_BYTES];
+	Perf *perf;
+	// The Stats overlay's level, its text and when that was last made, and the Splats the last flight frame drew.
+	SettingsOverlay overlay;
+	char overlay_text[SCREENS_OVERLAY_BYTES];
+	double overlay_made;
+	uint32_t drawn_splats;
 	Screen screen;
 	// The browser: the Scenes folder's Scene files, how listing it went (STATUS_OBJECT_PATH_NOT_FOUND if it isn't
 	// there), the entry highlighted and the first shown.
@@ -171,10 +194,11 @@ typedef struct {
 	bool kept;
 } Screens;
 
-// Opens the browser on the Scenes folder, folder (relative to the title's), its first Scene file highlighted. The core
-// and text are open and stay so until screens_close. A failure is logged with its call and status; screens_close is
-// still called.
-NTSTATUS screens_open(Screens *screens, const Core *core, const char *folder);
+// Opens the browser on the Scenes folder, folder (relative to the title's), its first Scene file highlighted, and the
+// Stats overlay at the level the settings file (relative to the title's folder) holds. The core and text are open and
+// stay so until screens_close, as is perf, which the caller starts and ends each frame with (perf.h). A failure is
+// logged with its call and status; screens_close is still called.
+NTSTATUS screens_open(Screens *screens, const Core *core, const char *folder, const char *settings, Perf *perf);
 // One frame's update from the pad and the time.
 ScreensEvents screens_update(Screens *screens, const ScreensInput *input);
 // Draws the frame into the render target, after xsdk_present_begin; the caller resolves it, clearing to
@@ -193,6 +217,8 @@ SortCounts screens_close(Screens *screens);
 // (NULL for none).
 const FilesList *screens_list(const Screens *screens);
 void screens_message(const Screens *screens, char *text, size_t bytes);
+// The Stats overlay's text, as last drawn: empty when off.
+const char *screens_overlay(const Screens *screens);
 const CoreScene *screens_scene(const Screens *screens);
 
 #endif

@@ -182,20 +182,23 @@ needs beside it). It checks the browser on a missing folder (`screens_missing`, 
 `Overlap.XSPLAT`, `truncated.xsplat` (a copy of `assets/test/broken_truncated.xsplat`), `one_splat.pixels`,
 `Overlap.pixels`, a `notes.txt` and a folder `sub.xsplat`: the list's order, the highlighted Scene's title under it,
 moving through it, A loading `one_splat` (the loading screen and its bar on A's frame, the Scene arriving on a later
-one) and its pixels, its credit and the credit gone after five seconds, the pause menu (Resume, Start and B keeping the
-camera, Back to the Start camera, the dimmed backdrop, the info page and its licence), Open another scene with B back
-and then A on `Overlap` and its info page's attribution, A on `truncated` (the browser says why, and B returns to
-`Overlap`, its pixels checked), A on `Many` under a memory cap that can't hold it (`Overlap` dropped, and the browser
-saying so), then under one that holds `Many` but not both (`Overlap` dropped, and `Many` loaded, its info page saying
-"No licence given"), ten swaps between the two with the heap and GPU memory checked, and Quit. Delete `screens.txt`
-after (`DELE $X360_SPLAT_DIR/tests/screens.txt` from the server's root), or every later launch is a screens run.
+one) and its pixels, its credit and the credit gone after five seconds, the Stats overlay (no `settings.txt` starting it
+off, each Back stepping it and writing its level to `settings.txt`, its text logged beside a `perf:` line), the pause
+menu (Resume, Start and B keeping the camera, Back to the Start camera, the dimmed backdrop, the info page and its
+licence), Open another scene with B back and then A on `Overlap` and its info page's attribution, A on `truncated` (the
+browser says why, and B returns to `Overlap`, its pixels checked), A on `Many` under a memory cap that can't hold it
+(`Overlap` dropped, and the browser saying so), then under one that holds `Many` but not both (`Overlap` dropped, and
+`Many` loaded, its info page saying "No licence given"), ten swaps between the two with the heap and GPU memory checked,
+and Quit; then the screens opened twice more, with `settings.txt` holding an unknown level and then `overlay: all`, each
+loading `one_splat` to check the overlay's level. Delete `screens.txt` after (`DELE $X360_SPLAT_DIR/tests/screens.txt`
+from the server's root), or every later launch is a screens run.
 
 ## Viewer runs
 
 The Viewer, `viewer/build/default.xex`, goes in `$X360_SPLAT_DIR` itself, with the Scene files in
 `$X360_SPLAT_DIR/scenes/`. Its log, `default.log`, holds its start, each load with the time taken (from A to the first
 frame flown), and failures; it writes no periodic lines. A `net_log.txt` beside it streams the log as for the Check
-title.
+title. It keeps the Stats overlay's level in `settings.txt` beside it; delete the file to start with the overlay off.
 
 ## Broken builds
 
@@ -203,8 +206,8 @@ Each check is seen to fail once, from a build broken on purpose in its own folde
 (`viewer/CMakeLists.txt` lists them and what each should fail: `focal`, `heading`, `quaternion`, `dilation`, `start`,
 `pitch`, `roll`, `sort`, `follow`, `still`, `fence`, `bench`, `cull`, `reach`, `workers`, `reload`, `layout`,
 `order`, `message`, `select`, `back`, `pause`, `resume`, `home`, `info`, `open`, `dim`, `quit`, `leak`, `loading`,
-`blocking`, `keep`, `failure`, `dropped`, `retry`, `detail`, `licence`, `glyphs`, `credit`, `neighbour`; a list such as
-`"start;pitch"` breaks several at once):
+`blocking`, `keep`, `failure`, `dropped`, `retry`, `detail`, `licence`, `glyphs`, `credit`, `neighbour`, `cycle`,
+`off`, `unsaved`, `default`, `forget`, `short`; a list such as `"start;pitch"` breaks several at once):
 
 ```sh
 cmake -S viewer -B viewer/build-dilation -G Ninja -DCMAKE_TOOLCHAIN_FILE=$(realpath ../xsdk)/cmake/xsdk.cmake \

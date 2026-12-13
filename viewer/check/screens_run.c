@@ -29,6 +29,10 @@ enum {
 	// The fewest pixels of the loading screen's bar along its row: more than half the frame's width, which no line of
 	// text the screens draw there would reach in either colour alone.
 	BAR_PIXELS = CORE_FRAME_WIDTH / 2,
+	// Frames flown with the Stats overlay at everything, past a perf: line's period, so that its figures can be read
+	// beside that line's.
+	OVERLAY_FRAMES = (PERF_PERIOD_S + 1) * 60,
+	SETTINGS_BYTES = 64,
 };
 
 // The clock the script steps: a 60 Hz frame each frame.
@@ -60,8 +64,15 @@ static const char attribution_row[] = "Attribution: ?? ? Three stacks of Splats,
 // The first Scene's background, which the pause menu's backdrop dims to the same black.
 static const uint32_t first_background_argb = 0xFF000000;
 
+// The settings file the screens read and write, beside the title.
+static const char *const settings_file = "settings.txt";
+
 typedef struct {
 	Screens screens;
+	// Times every frame, for the Stats overlay, and logs perf: lines to read its figures beside while it's at
+	// everything.
+	Perf perf;
+	uint32_t frame;
 	double seconds;
 	// The frame being presented, once frame has drawn and resolved it.
 	uint32_t address;
@@ -90,8 +101,10 @@ static bool draw_open_frame(Run *run, uint16_t buttons, int16_t stick_y, bool ex
 		xsdk_log_write("splat: xsdk_present_begin failed: 0x%08X", (unsigned)status);
 		return false;
 	}
+	perf_frame_start(&run->perf, run->frame);
 	screens_draw(&run->screens, exact);
 	xsdk_gpu_resolve(run->address, CORE_FRAME_WIDTH, CORE_FRAME_HEIGHT, screens_background(&run->screens));
+	perf_frame_end(&run->perf, run->frame++);
 	return true;
 }
 
@@ -116,8 +129,8 @@ static bool run_no_scenes(Run *run, const Core *core, const char *folder, const 
 {
 	char name[160];
 	// The first frame shows eDRAM as it was; the next is the browser's.
-	bool ran = NT_SUCCESS(screens_open(&run->screens, core, folder)) && tick(run, 0, 0, NULL) &&
-		draw_open_frame(run, 0, 0, false, NULL);
+	bool ran = NT_SUCCESS(screens_open(&run->screens, core, folder, settings_file, &run->perf)) &&
+		tick(run, 0, 0, NULL) && draw_open_frame(run, 0, 0, false, NULL);
 	if (ran) {
 		char message[512];
 		screens_message(&run->screens, message, sizeof message);
@@ -433,6 +446,90 @@ static bool run_credit(Run *run)
 	return looked;
 }
 
+// The Stats overlay's rows from the safe area's top, each holding its text or not, in the frame open: rows_with_text of
+// them have some, and the next none. False if the frame couldn't be read.
+static bool overlay_rows(Run *run, uint32_t *rows_with_text, bool *rest_empty)
+{
+	*rows_with_text = 0;
+	*rest_empty = true;
+	for (uint32_t row = 0; row < SCREENS_OVERLAY_ROWS; row++) {
+		uint32_t hash = 0;
+		uint32_t count = 0;
+		if (!text_hash(run->address, SCREENS_SAFE_TOP + row * SCREENS_OVERLAY_ROW, SCREENS_OVERLAY_ROW,
+				SCREENS_OVERLAY_ARGB, &hash, &count))
+			return false;
+		if (count && *rows_with_text == row)
+			++*rows_with_text;
+		else if (count)
+			*rest_empty = false;
+	}
+	return true;
+}
+
+// Checks the overlay's corner holds text on its first rows alone, rows of them (0 for none). False if a frame couldn't
+// be begun.
+static bool check_overlay(Run *run, uint32_t rows, const char *name)
+{
+	if (!draw_open_frame(run, 0, 0, false, NULL))
+		return false;
+	uint32_t with_text = 0;
+	bool rest_empty = true;
+	const bool looked = overlay_rows(run, &with_text, &rest_empty);
+	xsdk_present_end();
+	if (looked) {
+		xsdk_log_write("splat: the overlay's corner held text on its first %u rows%s", (unsigned)with_text,
+			rest_empty ? ", and none after" : ", and more after");
+		check(name, with_text == rows && rest_empty);
+	}
+	return looked;
+}
+
+// Checks the settings file holds line.
+static void check_settings(const char *line, const char *name)
+{
+	uint8_t *data = NULL;
+	uint32_t bytes = 0;
+	const NTSTATUS status = files_read(settings_file, SETTINGS_BYTES, &data, &bytes);
+	char held[SETTINGS_BYTES + 1] = "";
+	if (NT_SUCCESS(status)) {
+		memcpy(held, data, bytes);
+		held[bytes] = '\0';
+	}
+	free(data);
+	xsdk_log_write("splat: %s holds \"%s\"", settings_file, held);
+	check(name, strcmp(held, line) == 0);
+}
+
+// Flying, with no settings file at the screens' opening: the overlay starts off, and each Back steps it to the frame
+// rate, to everything and back to off, drawing one line, then all its rows, then nothing in its corner, and writing
+// the level each time. At everything it's flown long enough for a perf: line, and its text logged to read beside it.
+// False if a frame couldn't be begun.
+static bool run_overlay(Run *run)
+{
+	if (!check_overlay(run, 0, "with no settings file, the overlay starts off, drawing nothing in its corner") ||
+		!press(run, INPUT_GAMEPAD_BACK, NULL) ||
+		!check_overlay(run, 1, "Back steps the overlay to the frame rate: one line in its corner"))
+		return false;
+	check_settings("overlay: fps\n", "the frame rate level is written to settings.txt");
+	if (!press(run, INPUT_GAMEPAD_BACK, NULL) ||
+		!check_overlay(run, SCREENS_OVERLAY_ROWS, "Back steps the overlay to everything: all its rows in its corner"))
+		return false;
+	check_settings("overlay: all\n", "the everything level is written to settings.txt");
+	// perf: lines only here: newlib keeps heap that formatting their numbers can take, which the swaps' heap check
+	// would see.
+	perf_log_lines(&run->perf, true);
+	for (uint32_t i = 0; i < OVERLAY_FRAMES; i++)
+		if (!tick(run, 0, 0, NULL))
+			return false;
+	perf_log_lines(&run->perf, false);
+	xsdk_log_write("splat: the overlay says:\n%s", screens_overlay(&run->screens));
+	if (!press(run, INPUT_GAMEPAD_BACK, NULL) ||
+		!check_overlay(run, 0, "Back steps the overlay back to off: nothing in its corner"))
+		return false;
+	check_settings("overlay: off\n", "the off level is written to settings.txt");
+	return true;
+}
+
 // The pause menu over a flight away from the Start camera: Resume, Start and B each return to the flight with the
 // camera where it was; Back to the Start camera returns to it; the menu shows the flight dimmed; the info page opens
 // and B leaves it. False if a frame couldn't be begun.
@@ -650,8 +747,8 @@ static bool run_scenes(Run *run)
 	if (ran)
 		check_order(run);
 	ran = ran && run_detail(run) && run_moves(run) && run_load(run, &first) && run_credit(run) &&
-		run_pause(run, &first) && run_switch(run, &second) && run_broken(run, &second) && run_memory(run) &&
-		run_swaps(run);
+		run_overlay(run) && run_pause(run, &first) && run_switch(run, &second) && run_broken(run, &second) &&
+		run_memory(run) && run_swaps(run);
 	ScreensEvents events = { 0 };
 	if (ran && (ran = pause_and_choose(run, SCREENS_MENU_QUIT, &events)))
 		check("Quit in the pause menu ends the screens", events.ended);
@@ -660,19 +757,48 @@ static bool run_scenes(Run *run)
 	return ran;
 }
 
+// The screens opened with the settings file holding contents: one_splat loaded, the overlay should draw rows of text
+// in its corner. Then Quit. False if a frame couldn't be begun or the file written.
+static bool run_settings_start(Run *run, const Core *core, const char *contents, uint32_t rows, const char *name)
+{
+	if (!NT_SUCCESS(files_write(settings_file, contents, (uint32_t)strlen(contents))))
+		return false;
+	ScreensEvents events = { 0 };
+	bool ran = NT_SUCCESS(screens_open(&run->screens, core, scenes_folder, settings_file, &run->perf)) &&
+		tick(run, 0, 0, NULL) && tick(run, 0, 0, NULL) && choose_and_load(run, FIRST_ENTRY, &events);
+	if (ran && events.loaded)
+		ran = tick(run, 0, 0, NULL) && tick(run, 0, 0, NULL) && check_overlay(run, rows, name) &&
+			pause_and_choose(run, SCREENS_MENU_QUIT, &events);
+	else if (ran)
+		check(name, false);
+	screens_close(&run->screens);
+	return ran;
+}
+
 bool screens_run(const Core *core)
 {
 	// Static: the Screens hold the Scene's state.
 	static Run run;
 	xsdk_log_write("splat: a screens run, scripted, with a clock stepped %.4f s a frame", frame_seconds);
-	if (!run_no_scenes(&run, core, "screens_missing", "There's no Scenes folder at"))
+	if (!NT_SUCCESS(perf_open(&run.perf, 0, 0, false)) || !NT_SUCCESS(files_delete(settings_file))) {
+		perf_close(&run.perf);
 		return false;
-	if (!NT_SUCCESS(files_make_folder("screens_empty")) ||
-		!run_no_scenes(&run, core, "screens_empty", "There are no Scene files in"))
-		return false;
-	bool ran = NT_SUCCESS(screens_open(&run.screens, core, scenes_folder)) && run_scenes(&run);
-	const SortCounts sorts = screens_close(&run.screens);
-	check("every teardown stopped the sort's workers", !sorts.stuck);
-	check("no instance buffer was rewritten while a queued draw might read it", sorts.overlapped == 0);
+	}
+	bool ran = run_no_scenes(&run, core, "screens_missing", "There's no Scenes folder at") &&
+		NT_SUCCESS(files_make_folder("screens_empty")) &&
+		run_no_scenes(&run, core, "screens_empty", "There are no Scene files in");
+	if (ran) {
+		ran = NT_SUCCESS(screens_open(&run.screens, core, scenes_folder, settings_file, &run.perf)) &&
+			run_scenes(&run);
+		const SortCounts sorts = screens_close(&run.screens);
+		check("every teardown stopped the sort's workers", !sorts.stuck);
+		check("no instance buffer was rewritten while a queued draw might read it", sorts.overlapped == 0);
+	}
+	ran = ran &&
+		run_settings_start(&run, core, "overlay: loud\n", 0,
+			"a settings file holding an unknown level starts the overlay off") &&
+		run_settings_start(&run, core, "overlay: all\n", SCREENS_OVERLAY_ROWS,
+			"a settings file holding everything starts the overlay at everything");
+	perf_close(&run.perf);
 	return ran;
 }

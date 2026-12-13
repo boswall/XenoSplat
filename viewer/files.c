@@ -28,15 +28,21 @@ static void game_path(const char *name, char path[PATH_BYTES])
 	path[at] = '\0';
 }
 
-static NTSTATUS open_path_as(const char *path, uint32_t disposition, uint32_t options, HANDLE *handle)
+static NTSTATUS open_path_for(
+	const char *path, uint32_t access, uint32_t disposition, uint32_t options, HANDLE *handle)
 {
 	const ANSI_STRING string = { (uint16_t)strlen(path), (uint16_t)(strlen(path) + 1), path };
 	// A drive's name is looked up among the DOS devices (xsdk src/path.c, xsdk_path_attributes).
 	const OBJECT_ATTRIBUTES attributes = { OB_DOS_DEVICES, &string, 0 };
 	IO_STATUS_BLOCK io = { 0, 0 };
 	*handle = 0;
-	return NtCreateFile(handle, GENERIC_READ | SYNCHRONIZE, &attributes, &io, NULL, FILE_ATTRIBUTE_NORMAL,
-		FILE_SHARE_READ, disposition, options | FILE_SYNCHRONOUS_IO_NONALERT);
+	return NtCreateFile(handle, access | SYNCHRONIZE, &attributes, &io, NULL, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ,
+		disposition, options | FILE_SYNCHRONOUS_IO_NONALERT);
+}
+
+static NTSTATUS open_path_as(const char *path, uint32_t disposition, uint32_t options, HANDLE *handle)
+{
+	return open_path_for(path, GENERIC_READ, disposition, options, handle);
 }
 
 static NTSTATUS open_path(const char *path, uint32_t options, HANDLE *handle)
@@ -320,6 +326,51 @@ void files_list_free(FilesList *list)
 {
 	free(list->names);
 	*list = (FilesList){ 0 };
+}
+
+NTSTATUS files_write(const char *name, const void *data, uint32_t bytes)
+{
+	char path[PATH_BYTES];
+	game_path(name, path);
+	HANDLE file;
+	NTSTATUS status = open_path_for(path, GENERIC_WRITE, FILE_OVERWRITE_IF, FILE_NON_DIRECTORY_FILE, &file);
+	if (!NT_SUCCESS(status)) {
+		xsdk_log_write("splat: NtCreateFile(%s) failed: 0x%08X", path, (unsigned)status);
+		return status;
+	}
+	const uint64_t offset = 0;
+	IO_STATUS_BLOCK io = { 0, 0 };
+	status = NtWriteFile(file, 0, NULL, NULL, &io, data, bytes, &offset);
+	if (NT_SUCCESS(status) && io.information != bytes) {
+		xsdk_log_write("splat: NtWriteFile(%s) wrote %u of %u bytes: 0x%08X", path, (unsigned)io.information,
+			(unsigned)bytes, (unsigned)STATUS_UNSUCCESSFUL);
+		status = STATUS_UNSUCCESSFUL;
+	} else if (!NT_SUCCESS(status)) {
+		xsdk_log_write("splat: NtWriteFile(%s) failed: 0x%08X", path, (unsigned)status);
+	}
+	close_handle(file, path);
+	return status;
+}
+
+NTSTATUS files_delete(const char *name)
+{
+	char path[PATH_BYTES];
+	game_path(name, path);
+	HANDLE file;
+	NTSTATUS status = open_path_for(path, DELETE, FILE_OPEN, FILE_NON_DIRECTORY_FILE, &file);
+	if (status == STATUS_OBJECT_NAME_NOT_FOUND)
+		return STATUS_SUCCESS;
+	if (!NT_SUCCESS(status)) {
+		xsdk_log_write("splat: NtCreateFile(%s) failed: 0x%08X", path, (unsigned)status);
+		return status;
+	}
+	const FILE_DISPOSITION_INFORMATION disposition = { .delete_file = 1 };
+	IO_STATUS_BLOCK io = { 0, 0 };
+	status = NtSetInformationFile(file, &io, &disposition, sizeof disposition, FILE_DISPOSITION_INFORMATION_CLASS);
+	if (!NT_SUCCESS(status))
+		xsdk_log_write("splat: NtSetInformationFile(%s) to delete it failed: 0x%08X", path, (unsigned)status);
+	close_handle(file, path);
+	return status;
 }
 
 NTSTATUS files_make_folder(const char *folder)

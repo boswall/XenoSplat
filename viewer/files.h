@@ -49,6 +49,12 @@ typedef struct {
 NTSTATUS files_list(const char *folder, const char *suffix, FilesList *list);
 void files_list_free(FilesList *list);
 
+// Writes bytes of data as the whole of the file, made if it isn't there. A failure is logged with the call's name and
+// status.
+NTSTATUS files_write(const char *name, const void *data, uint32_t bytes);
+// Deletes the file, if it's there. A failure is logged with the call's name and status.
+NTSTATUS files_delete(const char *name);
+
 // Makes folder (relative to the title's) if it isn't there. A failure is logged with the call's name and status.
 NTSTATUS files_make_folder(const char *folder);
 

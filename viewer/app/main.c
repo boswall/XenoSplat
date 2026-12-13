@@ -25,13 +25,14 @@ enum {
 	SWAP_INTERVAL = 1,
 };
 
-// The Scenes folder, beside the title.
+// The Scenes folder and the settings file, beside the title.
 static const char scenes_folder[] = "scenes";
+static const char settings_file[] = "settings.txt";
 
-// Runs the screens until Back ends them. False if a frame couldn't be begun.
-static bool run(Screens *screens)
+// Runs the screens until Back ends them, each frame timed for the Stats overlay. False if a frame couldn't be begun.
+static bool run(Screens *screens, Perf *perf)
 {
-	for (;;) {
+	for (uint32_t frame = 0;; frame++) {
 		ScreensInput input = { .seconds = 0.0 };
 		pads_read(&input.pad);
 		uint64_t now_us = 0;
@@ -51,9 +52,11 @@ static bool run(Screens *screens)
 			xsdk_log_write("splat: xsdk_present_begin failed: 0x%08X", (unsigned)status);
 			return false;
 		}
+		perf_frame_start(perf, frame);
 		screens_draw(screens, false);
 		// Copies the frame into the front buffer, then clears eDRAM for the next one.
 		xsdk_gpu_resolve(address, CORE_FRAME_WIDTH, CORE_FRAME_HEIGHT, screens_background(screens));
+		perf_frame_end(perf, frame);
 		xsdk_present_end();
 	}
 }
@@ -72,6 +75,7 @@ int main(void)
 	// Big: the Screens hold the Scene's state, so they stay off the stack.
 	static Core core;
 	static Screens screens;
+	static Perf perf;
 	bool ran = false;
 	status = core_open(&core);
 	if (NT_SUCCESS(status)) {
@@ -89,9 +93,13 @@ int main(void)
 					(unsigned)CORE_FRAME_WIDTH, (unsigned)CORE_FRAME_HEIGHT);
 				xsdk_present_close();
 			} else {
-				ran = NT_SUCCESS(screens_open(&screens, &core, scenes_folder)) && run(&screens);
+				// The Viewer's Perf writes no perf: lines: its log has nothing periodic.
+				ran = NT_SUCCESS(perf_open(&perf, 0, 0, false)) &&
+					NT_SUCCESS(screens_open(&screens, &core, scenes_folder, settings_file, &perf)) &&
+					run(&screens, &perf);
 				// The Scene's teardown waits for the GPU and stops the sort's workers before freeing.
 				screens_close(&screens);
+				perf_close(&perf);
 				xsdk_present_close();
 			}
 			xsdk_text_close();

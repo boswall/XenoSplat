@@ -334,6 +334,12 @@ uint32_t core_draw(const Core *core, CoreScene *scene, const Camera *camera, con
 	return splats;
 }
 
+void core_chunks(const CoreScene *scene, uint32_t *visible, uint32_t *count)
+{
+	*visible = scene->sorter.chunks_visible;
+	*count = scene->sorter.chunk_count;
+}
+
 SortCounts core_unload(CoreScene *scene)
 {
 	if (!scene->loaded)

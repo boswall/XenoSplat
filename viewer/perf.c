@@ -59,6 +59,21 @@ static void start_period(Perf *perf, uint64_t now)
 	perf->missed_at_start = missed_vblanks();
 }
 
+static uint32_t clamped(uint64_t value)
+{
+	return value > UINT32_MAX ? UINT32_MAX : (uint32_t)value;
+}
+
+static void keep(PerfRing *ring, uint64_t at_us, uint64_t first, uint64_t second)
+{
+	ring->at_us[ring->next] = at_us;
+	ring->first[ring->next] = clamped(first);
+	ring->second[ring->next] = clamped(second);
+	ring->next = (ring->next + 1) % PERF_WINDOW;
+	if (ring->count < PERF_WINDOW)
+		ring->count++;
+}
+
 static void tally(PerfTally *tally, uint64_t value)
 {
 	tally->count++;
@@ -81,13 +96,14 @@ static void record(Perf *perf, uint32_t kind, uint32_t *count, uint64_t value)
 		perf->dropped++;
 		return;
 	}
-	perf->samples[kind * perf->capacity + (*count)++] = value > UINT32_MAX ? UINT32_MAX : (uint32_t)value;
+	perf->samples[kind * perf->capacity + (*count)++] = clamped(value);
 }
 
-NTSTATUS perf_open(Perf *perf, uint32_t splat_count, uint32_t bench_frames)
+NTSTATUS perf_open(Perf *perf, uint32_t splat_count, uint32_t bench_frames, bool lines)
 {
 	memset(perf, 0, sizeof *perf);
 	perf->splat_count = splat_count;
+	perf->lines = lines;
 	if (bench_frames) {
 		const size_t bytes = (size_t)SAMPLE_KINDS * bench_frames * sizeof *perf->samples;
 		perf->samples = malloc(bytes);
@@ -128,6 +144,7 @@ static void collect(Perf *perf, uint32_t slot)
 	const uint64_t start = xsdk_gpu_clock_value(words);
 	const uint64_t end = xsdk_gpu_clock_value(words + CLOCK_STRIDE_WORDS);
 	tally(&perf->gpu_ticks, end - start);
+	keep(&perf->gpus_kept, perf->last_begin_us, end - start, 0);
 	record(perf, SAMPLE_GPU, &perf->gpus, end - start);
 }
 
@@ -157,6 +174,7 @@ void perf_sorted(Perf *perf, uint64_t sort_us, uint64_t copy_us)
 {
 	tally(&perf->sort_us, sort_us);
 	tally(&perf->copy_us, copy_us);
+	keep(&perf->sorts_kept, perf->last_begin_us, sort_us, copy_us);
 	uint32_t copies = perf->sorts;
 	record(perf, SAMPLE_SORT, &perf->sorts, sort_us);
 	record(perf, SAMPLE_COPY, &copies, copy_us);
@@ -173,12 +191,13 @@ void perf_frame_start(Perf *perf, uint32_t frame)
 		perf->bench_missed_at_start = perf->missed_at_start;
 	} else {
 		tally(&perf->frame_us, now - perf->last_begin_us);
+		keep(&perf->frames_kept, now, now - perf->last_begin_us, missed_vblanks());
 		record(perf, SAMPLE_FRAME, &perf->frames, now - perf->last_begin_us);
 	}
 	perf->last_begin_us = now;
 	const uint32_t slot = frame % PERF_SLOTS;
 	collect(perf, slot);
-	if (!perf->samples && now - perf->period_start_us >= (uint64_t)PERF_PERIOD_S * 1000000) {
+	if (perf->lines && !perf->samples && now - perf->period_start_us >= (uint64_t)PERF_PERIOD_S * 1000000) {
 		log_period(perf, now);
 		start_period(perf, now);
 	}
@@ -214,6 +233,78 @@ static void spread(uint32_t *samples, uint32_t count, double per_ms, double out[
 	out[0] = samples[0] / per_ms;
 	out[1] = samples[median] / per_ms;
 	out[2] = samples[p99] / per_ms;
+}
+
+void perf_log_lines(Perf *perf, bool lines)
+{
+	if (lines && !perf->lines)
+		start_period(perf, perf->last_begin_us);
+	perf->lines = lines;
+}
+
+void perf_scene(Perf *perf, uint32_t splat_count)
+{
+	perf->splat_count = splat_count;
+	perf->frames_kept.count = 0;
+	perf->gpus_kept.count = 0;
+	perf->sorts_kept.count = 0;
+}
+
+// The first or second values of ring's samples that came within the window, from since_us on, into samples; gives how
+// many.
+static uint32_t kept_since(const PerfRing *ring, bool first, uint64_t since_us, uint32_t samples[PERF_WINDOW])
+{
+	uint32_t count = 0;
+	for (uint32_t i = 0; i < ring->count; i++)
+		if (ring->at_us[i] >= since_us)
+			samples[count++] = first ? ring->first[i] : ring->second[i];
+	return count;
+}
+
+static PerfSpread kept_spread(const PerfRing *ring, bool first, uint64_t since_us, double per_ms)
+{
+	static uint32_t samples[PERF_WINDOW];
+	double out[3];
+	spread(samples, kept_since(ring, first, since_us, samples), per_ms, out);
+	return (PerfSpread){ .median_ms = out[1], .p99_ms = out[2] };
+}
+
+void perf_figures(const Perf *perf, PerfFigures *figures)
+{
+	*figures = (PerfFigures){ 0 };
+	const PerfRing *const frames = &perf->frames_kept;
+	if (frames->count == 0)
+		return;
+	const uint64_t now = perf->last_begin_us;
+	const uint64_t since = now > (uint64_t)PERF_PERIOD_S * 1000000 ? now - (uint64_t)PERF_PERIOD_S * 1000000 : 0;
+	// The window's frames, how long they took together, and the vblanks missed since the first began.
+	uint64_t span_us = 0;
+	uint32_t count = 0;
+	uint32_t missed_first = 0;
+	uint64_t first_at = UINT64_MAX;
+	for (uint32_t i = 0; i < frames->count; i++) {
+		if (frames->at_us[i] < since)
+			continue;
+		count++;
+		span_us += frames->first[i];
+		if (frames->at_us[i] < first_at) {
+			first_at = frames->at_us[i];
+			missed_first = frames->second[i];
+		}
+	}
+	if (count == 0 || span_us == 0)
+		return;
+	const double seconds = (double)span_us / 1e6;
+	figures->fps = count / seconds;
+	figures->frame = kept_spread(frames, true, since, 1000.0);
+	figures->gpu = kept_spread(&perf->gpus_kept, true, since, gpu_ticks_per_ms);
+	figures->sort = kept_spread(&perf->sorts_kept, true, since, 1000.0);
+	figures->copy = kept_spread(&perf->sorts_kept, false, since, 1000.0);
+	figures->missed = missed_vblanks() - missed_first;
+	uint32_t sorts = 0;
+	for (uint32_t i = 0; i < perf->sorts_kept.count; i++)
+		sorts += perf->sorts_kept.at_us[i] >= since;
+	figures->sorts_per_second = sorts / seconds;
 }
 
 void perf_bench_end(Perf *perf)

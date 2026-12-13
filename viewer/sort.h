@@ -70,6 +70,8 @@ struct Sorter {
 	const ChunkBox *boxes;
 	uint32_t chunk_count;
 	uint32_t chunk_size;
+	// The Chunks the last frame's camera can see.
+	uint32_t chunks_visible;
 	SortWorker workers[SORT_WORKERS];
 	bool started;
 	sem_t done;

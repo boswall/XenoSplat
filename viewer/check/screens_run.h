@@ -8,6 +8,8 @@
 //   one_splat.pixels and Overlap.pixels, which it checks those two Scenes against as it loads them, pauses, returns to
 //   the Start camera, switches between them and fails to load the broken one. Other files and folders in it are
 //   skipped, so a folder named sub.xsplat and a notes.txt check that they are.
+// It deletes settings.txt beside it at its start, then writes it to check the Stats overlay starts at the level the file
+// holds.
 #ifndef SPLAT_SCREENS_RUN_H
 #define SPLAT_SCREENS_RUN_H
 

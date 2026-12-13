@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "build_info.h"
 #include "glyphs.h"
 #include "wrap.h"
 #include "xsdk/gpu.h"
@@ -42,6 +43,8 @@ static const char middle_dot[] = " \xC2\xB7 ";
 static const char no_licence[] = "No licence given";
 // The credit shows fully this long after a load, then fades out over the rest of SCREENS_CREDIT_SECONDS.
 static const double credit_full = 4.0;
+// How often the Stats overlay's figures change, in seconds: slowly enough to read.
+static const double overlay_seconds = 0.5;
 
 // The info page's fields, in the order it shows them, each its Scene info key and label.
 static const struct {
@@ -68,10 +71,18 @@ static const char *const menu_names[SCREENS_MENU_ENTRIES] = {
 	"Quit",
 };
 
-NTSTATUS screens_open(Screens *screens, const Core *core, const char *folder)
+NTSTATUS screens_open(Screens *screens, const Core *core, const char *folder, const char *settings, Perf *perf)
 {
 	memset(screens, 0, sizeof *screens);
 	screens->core = core;
+	screens->perf = perf;
+	snprintf(screens->settings, sizeof screens->settings, "%s", settings);
+#ifdef VIEWER_BREAK_FORGET
+	// Broken on purpose: the settings file isn't read, so the overlay always starts off.
+	screens->overlay = SETTINGS_OVERLAY_OFF;
+#else
+	screens->overlay = settings_read(settings);
+#endif
 	// eDRAM holds whatever it held until the first resolve, so the first frame draws nothing over it.
 	screens->cleared_argb = SCREENS_BACKGROUND_ARGB ^ 1;
 	snprintf(screens->folder, sizeof screens->folder, "%s", folder);
@@ -404,6 +415,8 @@ static void finish_load(Screens *screens, const ScreensInput *input, ScreensEven
 	core_start_camera(scene, &screens->start);
 	flight_begin(&screens->flight, &screens->start, scene->speed);
 	make_credit(screens, scene, input->seconds);
+	perf_scene(screens->perf, scene->splat_count);
+	screens->overlay_made = -1.0;
 	screens->screen = SCREEN_FLYING;
 	events->loaded = true;
 	events->load_seconds = input->seconds - screens->load_began;
@@ -481,9 +494,23 @@ static void update_flying(Screens *screens, const INPUT_GAMEPAD *pad, uint16_t p
 		open_menu(screens);
 		return;
 	}
-	// Start belongs to the menu here, not to the flight's own return to the Start camera.
+	if (pressed & INPUT_GAMEPAD_BACK) {
+#ifdef VIEWER_BREAK_CYCLE
+		// Broken on purpose: Back skips a level.
+		screens->overlay = (screens->overlay + 2) % SETTINGS_OVERLAY_LEVELS;
+#else
+		screens->overlay = (screens->overlay + 1) % SETTINGS_OVERLAY_LEVELS;
+#endif
+		screens->overlay_made = -1.0;
+#ifdef VIEWER_BREAK_UNSAVED
+		// Broken on purpose: the level isn't written.
+#else
+		settings_write(screens->settings, screens->overlay);
+#endif
+	}
+	// Start belongs to the menu here, not to the flight's own return to the Start camera, and Back to the overlay.
 	INPUT_GAMEPAD flown = *pad;
-	flown.buttons &= (uint16_t)~menu_button;
+	flown.buttons &= (uint16_t)~(menu_button | INPUT_GAMEPAD_BACK);
 	flight_update(&screens->flight, &flown, step);
 }
 
@@ -803,6 +830,66 @@ static void draw_credit(const Screens *screens)
 		alpha << 24 | (SCREENS_TEXT_ARGB & 0xFFFFFF), screens->credit);
 }
 
+// The Stats overlay's text for its level: empty when off.
+static void make_overlay(Screens *screens)
+{
+	char *const text = screens->overlay_text;
+	const size_t bytes = sizeof screens->overlay_text;
+	text[0] = '\0';
+#ifdef VIEWER_BREAK_OFF
+	// Broken on purpose: off shows the frame rate.
+	const bool off = false;
+#else
+	const bool off = screens->overlay == SETTINGS_OVERLAY_OFF;
+#endif
+	if (off)
+		return;
+	PerfFigures figures;
+	perf_figures(screens->perf, &figures);
+	size_t at = (size_t)snprintf(text, bytes, "%.1f fps", figures.fps);
+#ifdef VIEWER_BREAK_SHORT
+	// Broken on purpose: everything shows the frame rate alone.
+	return;
+#endif
+	if (screens->overlay != SETTINGS_OVERLAY_ALL)
+		return;
+	const CoreScene *const scene = flown_slot(screens);
+	char visible[24];
+	char total[24];
+	char memory[24];
+	with_commas(screens->drawn_splats, visible, sizeof visible);
+	with_commas(scene->splat_count, total, sizeof total);
+	with_commas(core_memory_in_use(), memory, sizeof memory);
+	uint32_t chunks = 0;
+	uint32_t chunk_count = 0;
+	core_chunks(scene, &chunks, &chunk_count);
+	const float *const eye = screens->camera.eye;
+	snprintf(text + at, bytes - at,
+		"\nframe %.2f ms median, %.2f ms p99; %u vblanks missed\nGPU %.2f ms median, %.2f ms p99\n"
+		"sort %.2f ms median, %.2f ms p99; copy %.2f ms median, %.2f ms p99; %.1f sorts a second\n"
+		"%s of %s Splats visible; %u of %u Chunks drawn\ncamera at %.2f, %.2f, %.2f\nmemory %s bytes in use\n"
+		"XenoSplat %s, %s, built %s",
+		figures.frame.median_ms, figures.frame.p99_ms, (unsigned)figures.missed, figures.gpu.median_ms,
+		figures.gpu.p99_ms, figures.sort.median_ms, figures.sort.p99_ms, figures.copy.median_ms, figures.copy.p99_ms,
+		figures.sorts_per_second, visible, total, (unsigned)chunks, (unsigned)chunk_count, (double)eye[0],
+		(double)eye[1], (double)eye[2], memory, XENOSPLAT_VERSION, build_commit, build_time);
+}
+
+// The Stats overlay over the flight, its figures made again twice a second, with a shadow a pixel down and right so
+// that it reads over a bright Scene.
+static void draw_overlay(Screens *screens)
+{
+	if (screens->overlay_made < 0.0 || screens->now - screens->overlay_made >= overlay_seconds ||
+		screens->now < screens->overlay_made) {
+		make_overlay(screens);
+		screens->overlay_made = screens->now;
+	}
+	if (!screens->overlay_text[0])
+		return;
+	xsdk_text_draw(SCREENS_SAFE_LEFT + 1, SCREENS_SAFE_TOP + 1, 1, 0xFF000000, screens->overlay_text);
+	xsdk_text_draw(SCREENS_SAFE_LEFT, SCREENS_SAFE_TOP, 1, SCREENS_OVERLAY_ARGB, screens->overlay_text);
+}
+
 // The pause menu or the info page, over the flight's last frame dimmed. The menu's first frame keeps the flight's
 // frame, drawn once more from the same camera, before drawing over it.
 static void draw_paused(Screens *screens, bool exact)
@@ -851,8 +938,18 @@ void screens_draw(Screens *screens, bool exact)
 		return;
 	}
 	SortTaken taken;
-	core_draw(screens->core, flown_slot(screens), &screens->camera, screens->constants, exact, &taken);
+	screens->drawn_splats =
+		core_draw(screens->core, flown_slot(screens), &screens->camera, screens->constants, exact, &taken);
+	perf_drawn(screens->perf, screens->drawn_splats);
+	if (taken.taken)
+		perf_sorted(screens->perf, taken.sort_us, taken.copy_us);
 	draw_credit(screens);
+	draw_overlay(screens);
+}
+
+const char *screens_overlay(const Screens *screens)
+{
+	return screens->overlay_text;
 }
 
 uint32_t screens_background(const Screens *screens)
