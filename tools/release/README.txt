@@ -41,6 +41,8 @@ Splat count and licence show under the list.
                 Back                    Stats overlay: off, frame rate, everything
   Pause menu    A                       Resume, Scene info, Open another scene, Back to the Start camera, Quit
                 B, Start                resume
+                D-pad, left stick       move one entry
+                Shoulder buttons        the first or last entry
   Scene info    B                       back to the pause menu
                 D-pad, left stick       scroll a row; shoulder buttons a page
 
@@ -69,8 +71,9 @@ splatconv convert --help lists every option.
 
 Copy the .xsplat file into the scenes folder, beside the others, and it shows in the browser next time you open it.
 
-How big a Scene can be: 100,000 Splats fly smoothly; a few hundred thousand still fly; millions load but are slow,
-and the largest need more memory than the console has.
+How big a Scene can be: BMX Bicycle, about 90,000 Splats, flies at 60 frames a second. Larger Scenes fly more
+slowly: a million Splats load in a few seconds and still fly. The largest need more memory than the console has, and
+the browser says so when one won't load.
 
 
 Bundled Scenes

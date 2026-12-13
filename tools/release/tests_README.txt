@@ -10,4 +10,4 @@ and ends by itself. It makes a folder named screens_empty, and writes settings.t
 
 To check one Test scene's pixels against its expected-pixels file instead, delete screens.txt and write scene.txt
 naming the Scene file, such as grid.xsplat. To time a Scene, add bench.txt holding a number of seconds, and name a
-Scene file with no .pixels file beside it. Press Back to end either.
+Scene file with no .pixels file beside it, such as scenes/grid.xsplat. Press Back to end either.

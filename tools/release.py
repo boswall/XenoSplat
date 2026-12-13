@@ -24,22 +24,36 @@ import tempfile
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import NamedTuple
 
 REPO = Path(__file__).resolve().parent.parent
+# The converter's reader, for the credits and the zip's check.
+sys.path.insert(0, str(REPO / "converter"))
+from splatconv.scene_file import SceneFileError, read_scene_file  # noqa: E402
+
 TEMPLATES = REPO / "tools" / "release"
 SOURCES = REPO / "assets" / "sources"
 TEST = REPO / "assets" / "test"
 DIST = REPO / "dist"
-TOP = "XenoSplat"
+# The one folder the zip holds, which a console owner copies onto the console.
+RELEASE_FOLDER = "XenoSplat"
 
-# The bundled Scenes: the Source's folder in assets/sources/, its file there, and the Scene file's name in scenes/.
+
+class Bundled(NamedTuple):
+    """A bundled Scene: its Source's folder in assets/sources/, the Source's file there, and the Scene file's name in
+    scenes/."""
+    folder: str
+    source: str
+    name: str
+
+
 # BMX Bicycle comes from its .splat, as the Benchmark has always timed it.
 BUNDLED = (
-    ("BMX Bicycle", "scene.splat", "bmx_bicycle.xsplat"),
-    ("R2D2", "scene.ply", "r2d2.xsplat"),
-    ("Suzanne", "scene.ply", "suzanne.xsplat"),
-    ("The Splat Lab", "scene.ply", "the_splat_lab.xsplat"),
-    ("Unicorn Toy Figure", "scene.ply", "unicorn_toy_figure.xsplat"),
+    Bundled("BMX Bicycle", "scene.splat", "bmx_bicycle.xsplat"),
+    Bundled("R2D2", "scene.ply", "r2d2.xsplat"),
+    Bundled("Suzanne", "scene.ply", "suzanne.xsplat"),
+    Bundled("The Splat Lab", "scene.ply", "the_splat_lab.xsplat"),
+    Bundled("Unicorn Toy Figure", "scene.ply", "unicorn_toy_figure.xsplat"),
 )
 
 # The Check title's own Test scenes and broken Scene files, beside it in tests/.
@@ -59,30 +73,53 @@ SCREENS_SCENES = {
 }
 SCREENS_TEXT = {"notes.txt": "not a Scene\n", "sub.xsplat/inner.txt": "inside a folder\n"}
 
+# The titles, which the check finds empty or missing alike.
+TITLES = ("default.xex", "tests/splat_check.xex")
+
+
+class ReleaseError(Exception):
+    """A step of the release that failed, with why."""
+
 
 def version() -> str:
     """The version, from the one place it's set: the viewer's CMake project."""
     found = re.search(r"^project\(splat VERSION (\d+\.\d+\.\d+)", (REPO / "viewer" / "CMakeLists.txt").read_text(),
                       re.MULTILINE)
     if not found:
-        sys.exit("release: viewer/CMakeLists.txt sets no project VERSION")
+        raise ReleaseError("viewer/CMakeLists.txt sets no project VERSION")
     return found.group(1)
 
 
+def layout(build: Path, scenes: Path, release_version: str) -> dict[str, Path | bytes]:
+    """Every file the zip holds, by its name under RELEASE_FOLDER: the file it's copied from, or its contents. The
+    check expects the same names, so a file is added to the release here alone."""
+    files: dict[str, Path | bytes] = {
+        "README.txt": (TEMPLATES / "README.txt").read_text().format(version=release_version,
+                                                                    credits=bundled_credits(scenes)).encode(),
+        "default.xex": build / "default.xex",
+        "scenes/README.txt": TEMPLATES / "scenes_README.txt",
+        "tests/README.txt": TEMPLATES / "tests_README.txt",
+        "tests/splat_check.xex": build / "splat_check.xex",
+        "tests/screens.txt": b"",
+    }
+    files |= {f"scenes/{scene.name}": scenes / scene.name for scene in BUNDLED}
+    files |= {f"tests/{name}.{kind}": TEST / f"{name}.{kind}" for name in TEST_SCENES for kind in ("xsplat", "pixels")}
+    files |= {f"tests/{name}.xsplat": TEST / f"{name}.xsplat" for name in BROKEN}
+    files |= {f"tests/scenes/{name}": source for name, source in SCREENS_SCENES.items()}
+    files |= {f"tests/scenes/{name}": text.encode() for name, text in SCREENS_TEXT.items()}
+    return files
+
+
 def expected_files() -> list[str]:
-    """Every file the zip should hold, under TOP."""
-    files = ["README.txt", "default.xex", "scenes/README.txt"]
-    files += [f"scenes/{name}" for _, _, name in BUNDLED]
-    files += ["tests/README.txt", "tests/splat_check.xex", "tests/screens.txt"]
-    files += [f"tests/{name}.{kind}" for name in TEST_SCENES for kind in ("xsplat", "pixels")]
-    files += [f"tests/{name}.xsplat" for name in BROKEN]
-    files += [f"tests/scenes/{name}" for name in [*SCREENS_SCENES, *SCREENS_TEXT]]
-    return [f"{TOP}/{name}" for name in files]
+    """Every file the zip should hold, as its member names."""
+    return [f"{RELEASE_FOLDER}/{name}" for name in layout(Path(), Path(), "")]
 
 
-def run(command: list[str], **kwargs) -> None:
+def run(command: list[str | Path]) -> None:
+    """Runs a build step, its output shown; a failure stops the release."""
     print("release:", " ".join(str(part) for part in command), flush=True)
-    subprocess.run(command, check=True, **kwargs)
+    if subprocess.run(command).returncode != 0:
+        raise ReleaseError(f"{command[0]} failed")
 
 
 def build_titles() -> Path:
@@ -97,82 +134,72 @@ def build_titles() -> Path:
     return build
 
 
-def convert(folder: str, source: str, out: Path) -> None:
-    """One bundled Scene, from its Source and license.txt, by the converter in converter/."""
-    where = SOURCES / folder
+def convert(scene: Bundled, into: Path) -> None:
+    """One bundled Scene, from its Source and license.txt, by the converter in converter/, its report in a .log
+    beside it."""
+    where = SOURCES / scene.folder
+    out = into / scene.name
     log = out.with_suffix(".log")
-    with log.open("w") as written:
-        result = subprocess.run([sys.executable, "-m", "splatconv", "convert", where / source, "--info",
-                                 where / "license.txt", "-o", out], cwd=REPO / "converter", stdout=written,
+    with log.open("w") as report_file:
+        result = subprocess.run([sys.executable, "-m", "splatconv", "convert", where / scene.source, "--info",
+                                 where / "license.txt", "-o", out], cwd=REPO / "converter", stdout=report_file,
                                 stderr=subprocess.STDOUT)
     if result.returncode != 0:
-        raise RuntimeError(f"converting {folder} failed; {log} says why")
-    print(f"release: converted {folder} into {out.name}", flush=True)
+        raise ReleaseError(f"converting {scene.folder} failed; {log} says why")
+    print(f"release: converted {scene.folder} into {scene.name}", flush=True)
 
 
 def convert_bundled(into: Path) -> None:
-    missing = [SOURCES / folder / name for folder, source, _ in BUNDLED for name in (source, "license.txt")
-               if not (SOURCES / folder / name).is_file()]
+    """The five bundled Scenes, side by side, into the folder into."""
+    missing = [SOURCES / scene.folder / name for scene in BUNDLED for name in (scene.source, "license.txt")
+               if not (SOURCES / scene.folder / name).is_file()]
     if missing:
-        sys.exit("release: the bundled Scenes' Sources are missing:\n  " + "\n  ".join(map(str, missing)))
+        raise ReleaseError("the bundled Scenes' Sources are missing:\n  " + "\n  ".join(map(str, missing)))
     with ThreadPoolExecutor() as pool:
-        for done in [pool.submit(convert, folder, source, into / name) for folder, source, name in BUNDLED]:
-            done.result()
+        for conversion in [pool.submit(convert, scene, into) for scene in BUNDLED]:
+            conversion.result()
 
 
-def credits(scenes: Path) -> str:
-    """Each bundled Scene's credit, from the Scene info its file carries, so the README says what the file says."""
-    sys.path.insert(0, str(REPO / "converter"))
-    from splatconv.scene_file import read_scene_file
-
+def bundled_credits(scenes: Path) -> str:
+    """Each bundled Scene's credit, from the Scene info its file carries, so the README says what the file says. Empty
+    when there are no Scene files to read, as when only the layout's names are wanted."""
+    if not (scenes / BUNDLED[0].name).is_file():
+        return ""
     blocks = []
-    for _, _, name in BUNDLED:
-        info = read_scene_file(scenes / name).info
-        lines = [f"  {info['title']} (scenes/{name})"]
+    for scene in BUNDLED:
+        info = read_scene_file(scenes / scene.name).info
+        lines = [f"  {info['title']} (scenes/{scene.name})"]
         lines += [f"    {label}: {info[key]}" for label, key in (("Author", "author"), ("Source", "source"),
                                                                    ("Licence", "licence")) if key in info]
         blocks.append("\n".join(lines))
     return "\n\n".join(blocks)
 
 
-def write_zip(path: Path, build: Path, scenes: Path, release_version: str) -> None:
-    files: dict[str, bytes] = {
-        "README.txt": (TEMPLATES / "README.txt").read_text().format(version=release_version,
-                                                                    credits=credits(scenes)).encode(),
-        "default.xex": (build / "default.xex").read_bytes(),
-        "scenes/README.txt": (TEMPLATES / "scenes_README.txt").read_bytes(),
-        "tests/README.txt": (TEMPLATES / "tests_README.txt").read_bytes(),
-        "tests/splat_check.xex": (build / "splat_check.xex").read_bytes(),
-        "tests/screens.txt": b"",
-    }
-    files |= {f"scenes/{name}": (scenes / name).read_bytes() for _, _, name in BUNDLED}
-    files |= {f"tests/{name}.{kind}": (TEST / f"{name}.{kind}").read_bytes()
-              for name in TEST_SCENES for kind in ("xsplat", "pixels")}
-    files |= {f"tests/{name}.xsplat": (TEST / f"{name}.xsplat").read_bytes() for name in BROKEN}
-    files |= {f"tests/scenes/{name}": source.read_bytes() for name, source in SCREENS_SCENES.items()}
-    files |= {f"tests/scenes/{name}": text.encode() for name, text in SCREENS_TEXT.items()}
+def write_zip(path: Path, files: dict[str, Path | bytes]) -> None:
+    """The zip at path, holding files under RELEASE_FOLDER."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zipped:
         for name in sorted(files):
-            zipped.writestr(f"{TOP}/{name}", files[name])
+            contents = files[name]
+            zipped.writestr(f"{RELEASE_FOLDER}/{name}", contents if isinstance(contents, bytes) else
+                            contents.read_bytes())
 
 
 def check_zip(path: Path) -> list[str]:
-    """What's wrong with the zip: expected files missing, and bundled Scene files the converter's reader refuses or
-    that carry no licence. Empty for nothing."""
-    sys.path.insert(0, str(REPO / "converter"))
-    from splatconv.scene_file import SceneFileError, read_scene_file
-
+    """What's wrong with the zip: expected files missing, titles empty, and bundled Scene files the converter's reader
+    refuses or that carry no licence. Empty for nothing."""
     problems = []
     with zipfile.ZipFile(path) as zipped:
-        held = set(zipped.namelist())
-        problems += [f"{name} is missing" for name in expected_files() if name not in held]
+        sizes = {member.filename: member.file_size for member in zipped.infolist()}
+        problems += [f"{name} is missing" for name in expected_files() if name not in sizes]
+        problems += [f"{RELEASE_FOLDER}/{title} is empty" for title in TITLES
+                     if sizes.get(f"{RELEASE_FOLDER}/{title}") == 0]
         with tempfile.TemporaryDirectory() as temporary:
-            for _, _, name in BUNDLED:
-                member = f"{TOP}/scenes/{name}"
-                if member not in held:
+            for scene in BUNDLED:
+                member = f"{RELEASE_FOLDER}/scenes/{scene.name}"
+                if member not in sizes:
                     continue
-                scene_path = Path(temporary) / name
+                scene_path = Path(temporary) / scene.name
                 scene_path.write_bytes(zipped.read(member))
                 try:
                     info = read_scene_file(scene_path).info
@@ -185,20 +212,17 @@ def check_zip(path: Path) -> list[str]:
 
 
 def report(path: Path) -> bool:
+    """Checks the zip, printing each problem and a summary; whether it passed."""
     problems = check_zip(path)
     for problem in problems:
         print(f"release: FAIL: {problem}")
-    print(f"release: {path}: {len(expected_files())} files expected, "
-          f"{len(BUNDLED)} bundled Scenes; {len(problems)} problems")
+    print(f"release: {path}: {len(expected_files())} files expected, {len(BUNDLED)} bundled Scenes; "
+          f"{len(problems)} problem{'' if len(problems) == 1 else 's'}")
     return not problems
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--check", type=Path, metavar="ZIP", help="only check a zip already written")
-    arguments = parser.parse_args()
-    if arguments.check:
-        return 0 if report(arguments.check) else 1
+def release() -> int:
+    """Builds, converts, writes and checks the zip; a zip that fails its check is deleted."""
     release_version = version()
     path = DIST / f"XenoSplat-{release_version}.zip"
     build = build_titles()
@@ -206,13 +230,26 @@ def main() -> int:
     shutil.rmtree(scenes, ignore_errors=True)
     scenes.mkdir(parents=True)
     convert_bundled(scenes)
-    write_zip(path, build, scenes, release_version)
+    write_zip(path, layout(build, scenes, release_version))
     if not report(path):
         path.unlink()
         print("release: the zip failed its check, so it's deleted")
         return 1
     print(f"release: wrote {path}")
     return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--check", type=Path, metavar="ZIP", help="only check a zip already written")
+    arguments = parser.parse_args()
+    try:
+        if arguments.check:
+            return 0 if report(arguments.check) else 1
+        return release()
+    except ReleaseError as error:
+        print(f"release: {error}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
