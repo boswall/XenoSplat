@@ -1,6 +1,6 @@
 # Spec: XenoSplat 1.0.0, a Viewer for anyone's console
 
-Status: open
+Status: resolved
 Label: ready-for-agent
 
 ## Problem Statement
