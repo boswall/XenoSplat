@@ -46,6 +46,9 @@ enum {
 	// The browser's text, at twice the font's size, and its colours.
 	SCREENS_SCALE = 2,
 	SCREENS_ROW = 20 * SCREENS_SCALE,
+	// The cells a row holds at that size, and the most bytes its UTF-8 takes, four a character, with the terminator.
+	SCREENS_COLUMNS = (CORE_FRAME_WIDTH - 2 * (CORE_FRAME_WIDTH / 20)) / (10 * SCREENS_SCALE),
+	SCREENS_ROW_BYTES = 4 * SCREENS_COLUMNS + 1,
 	SCREENS_BACKGROUND_ARGB = 0xFF141A22,
 	SCREENS_TEXT_ARGB = 0xFFF0F0F0,
 	SCREENS_HIGHLIGHT_ARGB = 0xFFFFD040,
@@ -63,7 +66,7 @@ enum {
 	// The info page's text, wrapped: Scene info's most, labelled, with the file's numbers.
 	SCREENS_INFO_PAGE_BYTES = 2 * SCENE_INFO_MAX_BYTES,
 	// The credit's most rows, the last on the safe area's last row, and how long it shows.
-	SCREENS_CREDIT_ROWS = 2,
+	SCREENS_CREDIT_ROWS = 4,
 	SCREENS_CREDIT_SECONDS = 5,
 	SCREENS_CREDIT_BYTES = 512,
 	// The rows under the list, above the hint, where a failed load says why, or the highlighted Scene is described.
@@ -127,14 +130,16 @@ typedef struct {
 	double next_repeat;
 	// The highlighted entry's title, Splat count and licence, a row each, and the entry they describe (UINT32_MAX for
 	// none yet).
-	char detail[SCREENS_DETAIL_ROWS * (4 * 64 + 1)];
+	char detail[SCREENS_DETAIL_ROWS * SCREENS_ROW_BYTES];
 	uint32_t detail_entry;
 	// The info page's text, wrapped to its rows, how many rows that is, and the first shown.
 	char info_page[SCREENS_INFO_PAGE_BYTES];
 	uint32_t info_rows;
 	uint32_t info_first;
-	// The credit of the Scene loaded last, wrapped, and the time of its load. The time now, as the last update gave it.
+	// The credit of the Scene loaded last, wrapped, its rows, and the time of its load. The time now, as the last
+	// update gave it.
 	char credit[SCREENS_CREDIT_BYTES];
+	uint32_t credit_rows;
 	double credit_began;
 	double now;
 	// Why the last load failed, in the browser until the highlight moves or another load starts; empty for none.

@@ -47,11 +47,12 @@ enum { FIRST_ENTRY = 2, SECOND_ENTRY = 3, BROKEN_ENTRY = 4, BIG_ENTRY = 1 };
 static const char *const first_pixels = "scenes/one_splat.pixels";
 static const char *const second_pixels = "scenes/Overlap.pixels";
 // What the screens should draw, worked out by hand from the Test scenes' Scene info (converter/splatconv/
-// testscenes.py): the browser's first row under the list for its first two entries; the credit after one_splat's
-// load; the info page's licence rows, and the first row of Overlap's attribution, its CJK characters and emoji drawn
-// as "?", wrapped at the row's 57 cells.
-static const char grid_detail[] = "Test scene grid";
-static const char many_detail[] = "Test scene many";
+// testscenes.py): the browser's rows under the list for its first two entries, title, Splat count and licence; the
+// credit after one_splat's load; the info page's licence rows, and the first row of Overlap's attribution, its CJK
+// characters and emoji drawn as "?", wrapped at the row's 57 cells.
+static const char *const grid_detail[SCREENS_DETAIL_ROWS] = { "Test scene grid", "28 Splats", "CC0 1.0" };
+static const char *const many_detail[SCREENS_DETAIL_ROWS] = { "Test scene many", "12,288 Splats",
+	"No licence given" };
 static const char one_splat_credit[] = "Test scene one_splat \xC2\xB7 CC0 1.0";
 static const char licence_row[] = "Licence: CC0 1.0";
 static const char no_licence_row[] = "Licence: No licence given";
@@ -262,16 +263,25 @@ static bool pause_and_choose(Run *run, ScreensMenuEntry entry, ScreensEvents *ev
 	return press(run, INPUT_GAMEPAD_START, NULL) && choose(run, entry, events);
 }
 
-// The rows under the list: the first entry's title, then the second's once the highlight moves to it. False if a
-// frame couldn't be begun.
+// Checks each row under the list against rows, a check each led by when.
+static bool check_detail(Run *run, const char *const rows[SCREENS_DETAIL_ROWS], const char *when)
+{
+	static const char *const what[SCREENS_DETAIL_ROWS] = { "title", "Splat count", "licence" };
+	for (uint32_t row = 0; row < SCREENS_DETAIL_ROWS; row++) {
+		char name[160];
+		snprintf(name, sizeof name, "%s: the %s under the browser's list", when, what[row]);
+		if (!check_drawn_text(run, SCREENS_DETAIL_TOP + row * SCREENS_ROW, 1, rows[row], name))
+			return false;
+	}
+	return true;
+}
+
+// The rows under the list: the first entry's title, Splat count and licence, then the second's once the highlight
+// moves to it. False if a frame couldn't be begun.
 static bool run_detail(Run *run)
 {
-	return check_drawn_text(run, SCREENS_DETAIL_TOP, 1, grid_detail,
-			   "the browser shows the highlighted Scene's title under its list") &&
-		press(run, INPUT_GAMEPAD_DPAD_DOWN, NULL) &&
-		check_drawn_text(run, SCREENS_DETAIL_TOP, 1, many_detail,
-			"the title under the browser's list changes as the highlight moves") &&
-		press(run, INPUT_GAMEPAD_DPAD_UP, NULL);
+	return check_detail(run, grid_detail, "the first entry highlighted") && press(run, INPUT_GAMEPAD_DPAD_DOWN, NULL) &&
+		check_detail(run, many_detail, "the highlight moved to the second") && press(run, INPUT_GAMEPAD_DPAD_UP, NULL);
 }
 
 // Moves through the list: the D-pad and the left stick an entry each, the shoulders a page, stopping at the ends.
@@ -409,13 +419,16 @@ static bool run_credit(Run *run)
 			return false;
 	if (!draw_open_frame(run, 0, 0, false, NULL))
 		return false;
+	// one_splat's Splat is far above the credit's row, which shows the Scene's background alone once the credit has
+	// gone, not even a faded trace of it.
 	uint32_t hash = 0;
-	uint32_t count = 0;
-	const bool looked = text_hash(run->address, credit_top, SCREENS_ROW, SCREENS_TEXT_ARGB, &hash, &count);
+	uint32_t background = 0;
+	const bool looked = text_hash(run->address, credit_top, SCREENS_ROW, first_background_argb, &hash, &background);
 	xsdk_present_end();
 	if (looked) {
-		xsdk_log_write("splat: the credit's row held %u pixels of text after five seconds", (unsigned)count);
-		check("the credit is gone once five seconds have passed", count == 0);
+		xsdk_log_write("splat: the credit's row held %u pixels of the background after five seconds, of %u",
+			(unsigned)background, (unsigned)(SCREENS_ROW * CORE_FRAME_WIDTH));
+		check("the credit is gone once five seconds have passed", background == SCREENS_ROW * CORE_FRAME_WIDTH);
 	}
 	return looked;
 }

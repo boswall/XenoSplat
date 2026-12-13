@@ -47,7 +47,6 @@ typedef struct {
 // What the first bytes of a Scene file say, before the rest is read: its counts and its Scene info.
 typedef struct {
 	uint32_t splat_count;
-	uint32_t chunk_count;
 	const uint8_t *info;
 	uint32_t info_bytes;
 } SceneHead;

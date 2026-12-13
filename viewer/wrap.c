@@ -21,6 +21,7 @@ void wrap(const char *text, uint32_t columns, char *lines, size_t bytes)
 			cells++;
 		}
 		size_t length = end;
+		// Broken at the last space, unless that is the line's first character and would leave it empty.
 		if (cells == columns && text[end] && text[end] != '\n' && text[end] != ' ' && space > 0)
 			length = space;
 		if (!first)

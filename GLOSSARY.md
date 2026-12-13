@@ -41,7 +41,8 @@ _Avoid_: metadata, credits, attribution (alone)
 
 **Credit**:
 The line the **Viewer** shows in a corner for five seconds after each load, from the **Scene info**: "title · author ·
-licence", or the title alone when the **Scene info** gives no licence.
+licence", or the title alone when the **Scene info** gives no licence; the **Scene file**'s name stands in for a title
+it doesn't give.
 _Avoid_: attribution, caption, banner
 
 **Start camera**:

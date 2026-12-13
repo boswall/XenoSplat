@@ -160,25 +160,27 @@ bool scene_head(const uint8_t *data, uint32_t bytes, SceneHead *head)
 	if (bytes < SCENE_HEADER_BYTES || memcmp(data, "XSPL", 4) != 0 || u32_at(data, HEADER_VERSION) != VERSION)
 		return false;
 	const uint32_t info_bytes = u32_at(data, HEADER_INFO_BYTES);
-	uint32_t at = 0;
-	if (info_bytes == 0 || info_bytes > SCENE_INFO_MAX_BYTES || bytes - SCENE_HEADER_BYTES < info_bytes ||
-		!utf8_text(data + SCENE_HEADER_BYTES, info_bytes, &at) ||
-		!info_lines(data + SCENE_HEADER_BYTES, info_bytes, &at))
+	char reason[SCENE_REASON_BYTES];
+	if (!check_info(data, bytes, info_bytes, reason))
 		return false;
 	*head = (SceneHead){ .splat_count = u32_at(data, HEADER_SPLAT_COUNT),
-		.chunk_count = u32_at(data, HEADER_CHUNK_COUNT),
 		.info = data + SCENE_HEADER_BYTES,
 		.info_bytes = info_bytes };
 	return true;
 }
 
-// Copies length bytes of text to value at *at, as many whole UTF-8 characters as fit with the terminator.
-static void append(char *value, size_t bytes, size_t *at, const uint8_t *text, size_t length)
+// Copies length bytes of text to value at *at, as many whole UTF-8 characters as fit with the terminator. Once one
+// is cut short, *full is set and nothing more is copied, so that a value never skips text in its middle.
+static void append(char *value, size_t bytes, size_t *at, bool *full, const uint8_t *text, size_t length)
 {
+	if (*full)
+		return;
 	size_t take = length < bytes - 1 - *at ? length : bytes - 1 - *at;
-	if (take < length)
+	if (take < length) {
+		*full = true;
 		while (take > 0 && (text[take] & 0xC0) == 0x80)
 			take--;
+	}
 	memcpy(value + *at, text, take);
 	*at += take;
 	value[*at] = '\0';
@@ -189,6 +191,7 @@ bool scene_info_value(const uint8_t *info, uint32_t info_bytes, const char *key,
 	value[0] = '\0';
 	const size_t key_length = strlen(key);
 	bool found = false;
+	bool full = false;
 	size_t at = 0;
 	for (uint32_t i = 0; i < info_bytes;) {
 		const uint8_t *const line = info + i;
@@ -199,12 +202,12 @@ bool scene_info_value(const uint8_t *info, uint32_t info_bytes, const char *key,
 			// A line starting with a space continues the value; any other ends it.
 			if (length == 0 || line[0] != ' ')
 				break;
-			append(value, bytes, &at, (const uint8_t *)"\n", 1);
-			append(value, bytes, &at, line + 1, length - 1);
+			append(value, bytes, &at, &full, (const uint8_t *)"\n", 1);
+			append(value, bytes, &at, &full, line + 1, length - 1);
 		} else if (length >= key_length + 2 && memcmp(line, key, key_length) == 0 && line[key_length] == ':' &&
 			line[key_length + 1] == ' ') {
 			found = true;
-			append(value, bytes, &at, line + key_length + 2, length - key_length - 2);
+			append(value, bytes, &at, &full, line + key_length + 2, length - key_length - 2);
 		}
 	}
 	return found;

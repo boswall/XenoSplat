@@ -44,16 +44,16 @@ project(splat VERSION 1.0.0 LANGUAGES C)
 #   failure     why a load failed drawn in the background's colour (the failed load's message check fails)
 #   dropped     a load that dropped the Scene flown for memory doesn't say so (the memory check's words fail)
 #   retry       a load isn't tried again after dropping the Scene flown for memory (the drop that succeeds fails)
-#   detail      the rows under the browser's list keep describing the first entry (the detail check fails)
+#   detail      the rows under the browser's list keep describing the first entry (the second entry's checks fail)
 #   licence     the info page shows no licence row for a Scene with none (Many's "No licence given" fails)
 #   glyphs      characters the font lacks drawn as its box, not "?" (Overlap's attribution row fails)
 #   credit      the credit shows only after its five seconds (both credit checks fail)
-#   title       the rows under the browser's list give the file's name for its title (both detail checks fail)
+#   neighbour   the rows under the browser's list describe the entry after the one highlighted (their six checks fail)
 set(VIEWER_BREAK "" CACHE STRING
 	"Break the drawing core or the Check title on purpose: a list of the breaks above; empty for none")
 set(breaks focal heading quaternion dilation start pitch roll sort follow still fence bench cull reach workers reload
 	layout order message select back pause resume home info open dim quit leak loading blocking keep failure
-	dropped retry detail licence glyphs credit title)
+	dropped retry detail licence glyphs credit neighbour)
 foreach(break_name IN LISTS VIEWER_BREAK)
 	if(NOT break_name IN_LIST breaks)
 		message(FATAL_ERROR "VIEWER_BREAK=${VIEWER_BREAK}: ${break_name} isn't one of ${breaks}")
@@ -76,7 +76,8 @@ add_custom_target(build_info
 
 # The drawing core: loading a Scene, its sort, its frames and its teardown, for every title built here.
 add_library(splat_core STATIC
-	backdrop.c core.c camera.c glyphs.c load.c cull.c files.c flight.c perf.c scene.c screens.c sort.c wrap.c "${build_info}")
+	backdrop.c core.c camera.c glyphs.c load.c cull.c files.c flight.c perf.c scene.c screens.c sort.c wrap.c
+	"${build_info}")
 add_dependencies(splat_core build_info)
 target_include_directories(splat_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 set_target_properties(splat_core PROPERTIES C_STANDARD 17 C_EXTENSIONS ON)

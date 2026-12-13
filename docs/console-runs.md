@@ -203,9 +203,8 @@ Each check is seen to fail once, from a build broken on purpose in its own folde
 (`viewer/CMakeLists.txt` lists them and what each should fail: `focal`, `heading`, `quaternion`, `dilation`, `start`,
 `pitch`, `roll`, `sort`, `follow`, `still`, `fence`, `bench`, `cull`, `reach`, `workers`, `reload`, `layout`,
 `order`, `message`, `select`, `back`, `pause`, `resume`, `home`, `info`, `open`, `dim`, `quit`, `leak`, `loading`,
-`blocking`, `keep`, `failure`, `dropped`, `retry`, `detail`, `licence`, `glyphs`, `credit`, `title`; a
-list
-such as `"start;pitch"` breaks several at once):
+`blocking`, `keep`, `failure`, `dropped`, `retry`, `detail`, `licence`, `glyphs`, `credit`, `neighbour`; a list such as
+`"start;pitch"` breaks several at once):
 
 ```sh
 cmake -S viewer -B viewer/build-dilation -G Ninja -DCMAKE_TOOLCHAIN_FILE=$(realpath ../xsdk)/cmake/xsdk.cmake \
