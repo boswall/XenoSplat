@@ -77,7 +77,7 @@ typedef struct {
 	// The Splats each frame drew.
 	PerfTally visible;
 	uint32_t missed_at_start;
-	// Whether perf: lines are logged.
+	// Whether perf: lines are logged: none until perf_log_lines.
 	bool lines;
 	// The Stats overlay's window: each frame's time and the vblanks missed by its start; each GPU time, in the GPU's
 	// clock ticks; each sort's sort and copy times.
@@ -103,9 +103,9 @@ typedef struct {
 // Microseconds on the monotonic clock into us; false, logged the first time, if clock_gettime fails.
 bool perf_now_us(uint64_t *us);
 
-// Takes GPU memory for the clocks; the GPU open. With bench_frames, a Benchmark's: no perf: lines, and room for that
-// many frames' samples. Without lines, no perf: lines either. Failures are logged with their status.
-NTSTATUS perf_open(Perf *perf, uint32_t splat_count, uint32_t bench_frames, bool lines);
+// Takes GPU memory for the clocks; the GPU open. No perf: lines until perf_log_lines starts them. With bench_frames, a
+// Benchmark's: never perf: lines, and room for that many frames' samples. Failures are logged with their status.
+NTSTATUS perf_open(Perf *perf, uint32_t splat_count, uint32_t bench_frames);
 // Starts or stops the perf: lines; started, a new period begins at the next frame.
 void perf_log_lines(Perf *perf, bool lines);
 // A new Scene, of splat_count Splats: the Stats overlay's window starts again.

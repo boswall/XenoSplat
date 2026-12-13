@@ -59,8 +59,7 @@ set(VIEWER_BREAK "" CACHE STRING
 	"Break the drawing core or the Check title on purpose: a list of the breaks above; empty for none")
 set(breaks focal heading quaternion dilation start pitch roll sort follow still fence bench cull reach workers reload
 	layout order message select back pause resume home info open dim quit leak loading blocking keep failure
-	dropped retry detail licence glyphs credit neighbour cycle off unsaved default forget
-	short)
+	dropped retry detail licence glyphs credit neighbour cycle off unsaved default forget short)
 foreach(break_name IN LISTS VIEWER_BREAK)
 	if(NOT break_name IN_LIST breaks)
 		message(FATAL_ERROR "VIEWER_BREAK=${VIEWER_BREAK}: ${break_name} isn't one of ${breaks}")

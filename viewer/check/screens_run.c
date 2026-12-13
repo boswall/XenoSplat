@@ -32,7 +32,6 @@ enum {
 	// Frames flown with the Stats overlay at everything, past a perf: line's period, so that its figures can be read
 	// beside that line's.
 	OVERLAY_FRAMES = (PERF_PERIOD_S + 1) * 60,
-	SETTINGS_BYTES = 64,
 };
 
 // The clock the script steps: a 60 Hz frame each frame.
@@ -65,7 +64,7 @@ static const char attribution_row[] = "Attribution: ?? ? Three stacks of Splats,
 static const uint32_t first_background_argb = 0xFF000000;
 
 // The settings file the screens read and write, beside the title.
-static const char *const settings_file = "settings.txt";
+static const char settings_file[] = "settings.txt";
 
 typedef struct {
 	Screens screens;
@@ -489,8 +488,8 @@ static void check_settings(const char *line, const char *name)
 {
 	uint8_t *data = NULL;
 	uint32_t bytes = 0;
-	const NTSTATUS status = files_read(settings_file, SETTINGS_BYTES, &data, &bytes);
-	char held[SETTINGS_BYTES + 1] = "";
+	const NTSTATUS status = files_read(settings_file, SETTINGS_MOST_BYTES, &data, &bytes);
+	char held[SETTINGS_MOST_BYTES + 1] = "";
 	if (NT_SUCCESS(status)) {
 		memcpy(held, data, bytes);
 		held[bytes] = '\0';
@@ -780,7 +779,7 @@ bool screens_run(const Core *core)
 	// Static: the Screens hold the Scene's state.
 	static Run run;
 	xsdk_log_write("splat: a screens run, scripted, with a clock stepped %.4f s a frame", frame_seconds);
-	if (!NT_SUCCESS(perf_open(&run.perf, 0, 0, false)) || !NT_SUCCESS(files_delete(settings_file))) {
+	if (!NT_SUCCESS(perf_open(&run.perf, 0, 0)) || !NT_SUCCESS(files_delete(settings_file))) {
 		perf_close(&run.perf);
 		return false;
 	}

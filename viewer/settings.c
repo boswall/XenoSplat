@@ -5,17 +5,12 @@
 
 #include "files.h"
 
-enum {
-	// More than any of the lines, so that a longer file is read whole and found to hold something else.
-	SETTINGS_BYTES = 64,
-};
-
 // Each level's line, by SettingsOverlay.
 static const char *const lines[SETTINGS_OVERLAY_LEVELS] = { "overlay: off\n", "overlay: fps\n", "overlay: all\n" };
 
 SettingsOverlay settings_read(const char *name)
 {
-	uint8_t data[SETTINGS_BYTES];
+	uint8_t data[SETTINGS_MOST_BYTES];
 	uint32_t bytes = 0;
 #ifdef VIEWER_BREAK_DEFAULT
 	// Broken on purpose: a file that's missing or holds anything else means frame rate, not off.

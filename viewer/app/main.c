@@ -94,7 +94,7 @@ int main(void)
 				xsdk_present_close();
 			} else {
 				// The Viewer's Perf writes no perf: lines: its log has nothing periodic.
-				ran = NT_SUCCESS(perf_open(&perf, 0, 0, false)) &&
+				ran = NT_SUCCESS(perf_open(&perf, 0, 0)) &&
 					NT_SUCCESS(screens_open(&screens, &core, scenes_folder, settings_file, &perf)) &&
 					run(&screens, &perf);
 				// The Scene's teardown waits for the GPU and stops the sort's workers before freeing.

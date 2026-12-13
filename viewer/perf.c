@@ -99,11 +99,10 @@ static void record(Perf *perf, uint32_t kind, uint32_t *count, uint64_t value)
 	perf->samples[kind * perf->capacity + (*count)++] = clamped(value);
 }
 
-NTSTATUS perf_open(Perf *perf, uint32_t splat_count, uint32_t bench_frames, bool lines)
+NTSTATUS perf_open(Perf *perf, uint32_t splat_count, uint32_t bench_frames)
 {
 	memset(perf, 0, sizeof *perf);
 	perf->splat_count = splat_count;
-	perf->lines = lines;
 	if (bench_frames) {
 		const size_t bytes = (size_t)SAMPLE_KINDS * bench_frames * sizeof *perf->samples;
 		perf->samples = malloc(bytes);
@@ -245,9 +244,10 @@ void perf_log_lines(Perf *perf, bool lines)
 void perf_scene(Perf *perf, uint32_t splat_count)
 {
 	perf->splat_count = splat_count;
-	perf->frames_kept.count = 0;
-	perf->gpus_kept.count = 0;
-	perf->sorts_kept.count = 0;
+	// Emptied from the first slot, which is where kept_since reads from while a ring isn't full.
+	perf->frames_kept.count = perf->frames_kept.next = 0;
+	perf->gpus_kept.count = perf->gpus_kept.next = 0;
+	perf->sorts_kept.count = perf->sorts_kept.next = 0;
 }
 
 // The first or second values of ring's samples that came within the window, from since_us on, into samples; gives how

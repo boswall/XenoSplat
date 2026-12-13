@@ -40,14 +40,9 @@ static NTSTATUS open_path_for(
 		disposition, options | FILE_SYNCHRONOUS_IO_NONALERT);
 }
 
-static NTSTATUS open_path_as(const char *path, uint32_t disposition, uint32_t options, HANDLE *handle)
-{
-	return open_path_for(path, GENERIC_READ, disposition, options, handle);
-}
-
 static NTSTATUS open_path(const char *path, uint32_t options, HANDLE *handle)
 {
-	return open_path_as(path, FILE_OPEN, options, handle);
+	return open_path_for(path, GENERIC_READ, FILE_OPEN, options, handle);
 }
 
 static void close_handle(HANDLE handle, const char *path)
@@ -378,7 +373,7 @@ NTSTATUS files_make_folder(const char *folder)
 	char path[PATH_BYTES];
 	game_path(folder, path);
 	HANDLE handle;
-	const NTSTATUS status = open_path_as(path, FILE_OPEN_IF, FILE_DIRECTORY_FILE, &handle);
+	const NTSTATUS status = open_path_for(path, GENERIC_READ, FILE_OPEN_IF, FILE_DIRECTORY_FILE, &handle);
 	if (!NT_SUCCESS(status)) {
 		xsdk_log_write("splat: NtCreateFile(%s) failed: 0x%08X", path, (unsigned)status);
 		return status;
