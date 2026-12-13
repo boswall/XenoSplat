@@ -1,23 +1,30 @@
 # Scene file format (`.xsplat`), version 1
 
-A Scene file holds one **Scene** for the console viewer. Every multi-byte field is **big-endian**. Offsets are in
-bytes. The file is exactly `80 + 48 × chunk_count + 16 × splat_count` bytes; a reader rejects any other length.
+A Scene file holds one **Scene** for the console viewer, and its **Scene info**: where the Scene came from and the
+licence it's under. Every multi-byte field is **big-endian**. Offsets are in bytes. With `info` the Scene info's
+length padded up to a multiple of 16 (`ceil(info_bytes / 16) × 16`), the file is exactly
+`80 + info + 48 × chunk_count + 16 × splat_count` bytes; a reader rejects any other length.
 
-Version 1 is frozen. Its bit widths and the 24-bit rotation were settled against real Sources in
+Version 1 is frozen, as written here (2026-12-13). It is the second layout to carry that number: the first had no Scene
+info, and was dropped rather than kept as an older version (`docs/adr/0003-scene-info-in-scene-file.md`). A reader
+rejects it: its `info_bytes` is 0. Any change to a field is version 2.
+
+The bit widths and the 24-bit rotation were settled against real Sources in
 `.scratch/splat-viewer/issues/10-real-ply-sources.md`: Reference renders before and after quantisation, at three camera
 distances on five Sources, kept 56 dB or more with the whole format. In its place, a 32-bit rotation gained 0.4 to
 3.9 dB for 4 more bytes a Splat, and 4 × s8 0.3 to 1.9 dB for 1 more byte (17, off the 16-byte grid); neither was
-worth it. Any change to a field is version 2.
+worth it.
 
 ## Layout
 
-| Part   | Offset                        | Size                |
-|--------|-------------------------------|---------------------|
-| Header | 0                             | 80                  |
-| Chunks | 80                            | 48 × chunk_count    |
-| Splats | 80 + 48 × chunk_count         | 16 × splat_count    |
+| Part       | Offset                        | Size                                    |
+|------------|-------------------------------|-----------------------------------------|
+| Header     | 0                             | 80                                      |
+| Scene info | 80                            | `info_bytes`, then zeros to `info`      |
+| Chunks     | 80 + info                     | 48 × chunk_count                        |
+| Splats     | 80 + info + 48 × chunk_count  | 16 × splat_count                        |
 
-The Splats start on a 16-byte boundary.
+The Chunks and the Splats start on 16-byte boundaries.
 
 ## Header (80 bytes)
 
@@ -28,7 +35,7 @@ The Splats start on a 16-byte boundary.
 | 8      | u32      | `splat_count`    | Splats in the file, at least 1                                  |
 | 12     | u32      | `chunk_count`    | Chunks in the file                                              |
 | 16     | u32      | `chunk_size`     | the most Splats a Chunk holds; every Chunk but the last is full |
-| 20     | u32      | reserved         | 0                                                               |
+| 20     | u32      | `info_bytes`     | the Scene info's length, 1 to 4096                              |
 | 24     | f32 × 3  | `start_position` | the Start camera's eye, metres                                  |
 | 36     | f32 × 3  | `start_target`   | the point the Start camera looks at                             |
 | 48     | u8 × 4   | `background`     | R, G, B in display space, then 0                                |
@@ -37,6 +44,30 @@ The Splats start on a 16-byte boundary.
 | 76     | u32      | reserved         | 0                                                               |
 
 Coordinates are right-handed, Y up, in metres as the Source gives them.
+
+## Scene info (`info_bytes`, at most 4096)
+
+UTF-8 text with no NUL, one `key: value` a line, each line ended by a newline (`\n`, no `\r`). A key is lower-case
+letters and underscores; a colon and one space follow it. A value continues onto the next line when that line starts
+with a space: the reader drops that one space and joins the lines with a newline. Zeros follow the text up to the next
+16 bytes. A reader rejects Scene info of 0 bytes (the dropped layout) or over 4096, Scene info that runs past the
+file's end, text that isn't UTF-8 or holds a NUL, and padding that isn't zeros; the converter's reader also rejects a
+line that isn't `key: value`.
+
+| Key           | Value                                                                                       |
+|---------------|---------------------------------------------------------------------------------------------|
+| `title`       | the Scene's title                                                                           |
+| `author`      | who made the Source                                                                         |
+| `source`      | where it came from, such as its page                                                        |
+| `licence`     | the licence the Scene is under, as the Source gives it; with no `licence` key, none is given |
+| `attribution` | the credit the licence asks for, where it differs from the fields above; may run over lines |
+| `changes`     | what the converter changed, as CC BY 4.0 asks to be said                                    |
+| `converted`   | the date it was converted, `YYYY-MM-DD`                                                     |
+| `converter`   | the converter and its version, `splatconv 1.0.0`                                            |
+| `source_file` | the Source's file name                                                                      |
+
+Every key is optional to a reader. Readers keep keys they don't know and ignore them. Characters the console's font
+can't draw are kept as given; the viewer shows each as `?`.
 
 ## Chunk (48 bytes)
 

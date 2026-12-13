@@ -4,7 +4,9 @@ from pathlib import Path
 
 import numpy as np
 
+from splatconv import scene_info
 from splatconv.scene import Scene
+from splatconv.scene_info import SceneInfoError
 
 MAGIC = b"XSPL"
 VERSION = 1
@@ -16,7 +18,7 @@ MIN_SCALE = 1e-4
 
 HEADER = np.dtype([
     ("magic", "S4"), ("version", ">u4"), ("splat_count", ">u4"), ("chunk_count", ">u4"),
-    ("chunk_size", ">u4"), ("reserved0", ">u4"),
+    ("chunk_size", ">u4"), ("info_bytes", ">u4"),
     ("start_position", ">f4", 3), ("start_target", ">f4", 3),
     ("background", "u1", 4),
     ("bounds_min", ">f4", 3), ("bounds_max", ">f4", 3),
@@ -36,8 +38,17 @@ assert HEADER.itemsize == 80 and CHUNK.itemsize == 48 and SPLAT.itemsize == 16
 _ROT_RANGE = 1.0 / np.sqrt(2.0)  # the three smallest components of a unit quaternion lie in [-1/sqrt2, 1/sqrt2]
 
 
-def _splats_offset(chunk_count: int) -> int:
-    return HEADER.itemsize + chunk_count * CHUNK.itemsize
+def _padded(info_bytes: int) -> int:
+    """The Scene info's bytes and the zeros after it, up to the next 16 bytes."""
+    return -(-info_bytes // 16) * 16
+
+
+def _chunks_offset(info_bytes: int) -> int:
+    return HEADER.itemsize + _padded(info_bytes)
+
+
+def _splats_offset(info_bytes: int, chunk_count: int) -> int:
+    return _chunks_offset(info_bytes) + chunk_count * CHUNK.itemsize
 
 
 class SceneFileError(Exception):
@@ -87,10 +98,14 @@ def _decode_rotations(b: np.ndarray) -> np.ndarray:
 
 
 def write_scene_file(scene: Scene, path: Path, chunk_size: int = DEFAULT_CHUNK_SIZE) -> None:
-    """Writes a Scene as a Scene file, cutting Chunks of chunk_size Splats in the Scene's order."""
+    """Writes a Scene as a Scene file, with its Scene info, cutting Chunks of chunk_size Splats in the Scene's order."""
     n = len(scene)
     if n == 0:
         raise SceneFileError("a Scene file needs at least one Splat")
+    try:
+        info = scene_info.encode(scene.info)
+    except SceneInfoError as e:
+        raise SceneFileError(str(e)) from None
     chunk_count = -(-n // chunk_size)
     positions = np.asarray(scene.positions, dtype=np.float64)
     log_scales = np.log(np.maximum(np.asarray(scene.scales, dtype=np.float64), MIN_SCALE))
@@ -101,6 +116,7 @@ def write_scene_file(scene: Scene, path: Path, chunk_size: int = DEFAULT_CHUNK_S
     header["splat_count"] = n
     header["chunk_count"] = chunk_count
     header["chunk_size"] = chunk_size
+    header["info_bytes"] = len(info)
     header["start_position"] = scene.start_position
     header["start_target"] = scene.start_target
     header["background"][0, :3] = _unorm8(np.asarray(scene.background))
@@ -123,11 +139,12 @@ def write_scene_file(scene: Scene, path: Path, chunk_size: int = DEFAULT_CHUNK_S
     splats["colour"][:, :3] = _unorm8(np.asarray(scene.colours))
     splats["colour"][:, 3] = _unorm8(np.asarray(scene.opacities))
 
-    Path(path).write_bytes(header.tobytes() + chunks.tobytes() + splats.tobytes())
+    padding = bytes(_padded(len(info)) - len(info))
+    Path(path).write_bytes(header.tobytes() + info + padding + chunks.tobytes() + splats.tobytes())
 
 
 def read_scene_file(path: Path) -> Scene:
-    """Reads a Scene file back into a Scene, checking magic, version and sizes."""
+    """Reads a Scene file back into a Scene, checking magic, version, Scene info and sizes."""
     data = Path(path).read_bytes()
     if len(data) < HEADER.itemsize:
         raise SceneFileError(f"{path}: shorter than the header")
@@ -139,17 +156,31 @@ def read_scene_file(path: Path) -> Scene:
     n, chunk_count, chunk_size = int(header["splat_count"]), int(header["chunk_count"]), int(header["chunk_size"])
     if n == 0 or chunk_size == 0 or chunk_count != -(-n // chunk_size):
         raise SceneFileError(f"{path}: {n} Splats in Chunks of {chunk_size} can't make {chunk_count} Chunks")
-    expected = _splats_offset(chunk_count) + n * SPLAT.itemsize
+    info_bytes = int(header["info_bytes"])
+    if info_bytes == 0:
+        raise SceneFileError(f"{path}: no Scene info, as in the layout before it; convert the Source again")
+    if info_bytes > scene_info.MAX_BYTES:
+        raise SceneFileError(f"{path}: Scene info of {info_bytes} bytes, over the {scene_info.MAX_BYTES} a Scene "
+                             "file holds")
+    if len(data) < _chunks_offset(info_bytes):
+        raise SceneFileError(f"{path}: Scene info of {info_bytes} bytes runs past the file's end")
+    try:
+        info = scene_info.decode(data[HEADER.itemsize:HEADER.itemsize + info_bytes])
+    except SceneInfoError as e:
+        raise SceneFileError(f"{path}: {e}") from None
+    if any(data[HEADER.itemsize + info_bytes:_chunks_offset(info_bytes)]):
+        raise SceneFileError(f"{path}: the padding after the Scene info isn't zeros")
+    expected = _splats_offset(info_bytes, chunk_count) + n * SPLAT.itemsize
     if len(data) != expected:
         raise SceneFileError(f"{path}: {len(data)} bytes, the header says {expected}")
 
-    chunks = np.frombuffer(data, CHUNK, count=chunk_count, offset=HEADER.itemsize)
+    chunks = np.frombuffer(data, CHUNK, count=chunk_count, offset=_chunks_offset(info_bytes))
     for c, chunk in enumerate(chunks):
         first, count = int(chunk["first_splat"]), int(chunk["splat_count"])
         if first != c * chunk_size or count != min(chunk_size, n - first):
             raise SceneFileError(f"{path}: Chunk {c} holds Splats {first} to {first + count}, "
                                  f"not {c * chunk_size} to {min(n, (c + 1) * chunk_size)}")
-    splats = np.frombuffer(data, SPLAT, count=n, offset=_splats_offset(chunk_count))
+    splats = np.frombuffer(data, SPLAT, count=n, offset=_splats_offset(info_bytes, chunk_count))
     positions = np.zeros((n, 3))
     scales = np.zeros((n, 3))
     for chunk in chunks:
@@ -167,4 +198,5 @@ def read_scene_file(path: Path) -> Scene:
         start_position=header["start_position"].astype(np.float64),
         start_target=header["start_target"].astype(np.float64),
         background=header["background"][:3] / 255.0,
+        info=info,
     )

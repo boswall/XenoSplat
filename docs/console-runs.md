@@ -177,8 +177,8 @@ build agree within a few percent (ticket 13).
 
 Each check is seen to fail once, from a build broken on purpose in its own folder. `VIEWER_BREAK` names the break
 (`viewer/CMakeLists.txt` lists them and what each should fail: `focal`, `heading`, `quaternion`, `dilation`, `start`,
-`pitch`, `roll`, `sort`, `follow`, `still`, `fence`, `bench`, `cull`, `reach`, `workers`, `reload`; a list such as
-`"start;pitch"` breaks several at once):
+`pitch`, `roll`, `sort`, `follow`, `still`, `fence`, `bench`, `cull`, `reach`, `workers`, `reload`, `layout`; a list
+such as `"start;pitch"` breaks several at once):
 
 ```sh
 cmake -S viewer -B viewer/build-dilation -G Ninja -DCMAKE_TOOLCHAIN_FILE=$(realpath ../xsdk)/cmake/xsdk.cmake \
@@ -190,8 +190,9 @@ Upload its `.xex` in place of the good one for that run, and the good one again 
 
 ## Load failures (ticket 05)
 
-`assets/test/` holds four broken Scene files beside `one_splat.xsplat`: `broken_magic`, `broken_version`,
-`broken_truncated` and `broken_sizes` (`.xsplat`). Run each by uploading it with a `scene.txt` naming it. The title
+`assets/test/` holds six broken Scene files beside `one_splat.xsplat`: `broken_magic`, `broken_version`,
+`broken_truncated`, `broken_sizes`, `broken_layout` (the layout before Scene info) and `broken_info` (Scene info that
+runs past the file's end) (`.xsplat`). Run each by uploading it with a `scene.txt` naming it. The title
 logs one `FAIL:` with the reason and status, shows its error screen, checks that screen
 (`PASS: the error screen was drawn`), and waits for Back; `exit: status 1` is what passes here.
 

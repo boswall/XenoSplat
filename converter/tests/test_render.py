@@ -5,6 +5,9 @@ from splatconv.cli import main
 from splatconv.pixels_file import read_expected_pixels
 from splatconv.scene import Scene
 from splatconv.scene_file import read_scene_file, write_scene_file
+
+# Every Scene file carries Scene info.
+INFO = {"title": "Render test", "licence": "CC0 1.0"}
 from splatconv.testscenes import TEST_SCENES
 
 
@@ -57,6 +60,7 @@ def test_splats_blend_back_to_front_whatever_their_order_in_the_file(tmp_path):
     # the file. At the centre pixel each Splat's alpha is its opacity. Back to front over black: red gives
     # (0.8, 0, 0); blue then gives R = 0.8 × 127/255 × 255 = 101.6 and B = 128. Front to back would give (204, 0, 26).
     scene = Scene(
+        info=INFO,
         positions=np.array([[0.0, 0.0, 1.0], [0.0, 0.0, 0.0]]),
         scales=np.full((2, 3), 0.1),
         rotations=np.array([[1.0, 0, 0, 0], [1.0, 0, 0, 0]]),
@@ -78,6 +82,7 @@ def test_a_rotated_splat_is_stretched_along_its_turned_axis(tmp_path):
     # Colour (255, 128, 64) / 255 and opacity 0.8, as in the one-Splat Test scene.
     s = np.sqrt(0.5)
     scene = Scene(
+        info=INFO,
         positions=np.zeros((1, 3)), scales=np.array([[0.2, 0.05, 0.05]]), rotations=np.array([[s, 0, 0, s]]),
         colours=np.array([[1.0, 0.5, 0.25]]), opacities=np.array([0.8]),
         start_position=np.array([0.0, 0.0, 2.0]), start_target=np.zeros(3),
@@ -108,6 +113,7 @@ def _one_splat_at(position, tmp_path):
     """The one-Splat Test scene's Splat (scale 0.1, colour (255, 128, 64) / 255, opacity 0.8) at position, its Start
     camera 2 m along +Z looking down -Z."""
     scene = Scene(
+        info=INFO,
         positions=np.array([position]), scales=np.full((1, 3), 0.1), rotations=np.array([[1.0, 0, 0, 0]]),
         colours=np.array([[1.0, 0.5, 0.25]]), opacities=np.array([0.8]),
         start_position=np.array([0.0, 0.0, 2.0]), start_target=np.zeros(3),

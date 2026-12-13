@@ -7,7 +7,7 @@ import numpy as np
 
 @dataclass
 class Scene:
-    """Splats as parallel arrays, plus what the viewer needs to open the Scene.
+    """Splats as parallel arrays, plus what the viewer needs to open the Scene, and its Scene info.
 
     positions (N, 3) in metres, right-handed, Y up; scales (N, 3) linear standard deviations; rotations (N, 4) unit
     quaternions (w, x, y, z); colours (N, 3) base colour in display space, 0 to 1; opacities (N,) 0 to 1.
@@ -21,6 +21,8 @@ class Scene:
     start_position: np.ndarray = field(default_factory=lambda: np.zeros(3))
     start_target: np.ndarray = field(default_factory=lambda: np.array([0.0, 0.0, -1.0]))
     background: np.ndarray = field(default_factory=lambda: np.zeros(3))
+    # The Scene info a Scene file carries: title, author, licence and the rest (scene_info.py), in the order written.
+    info: dict[str, str] = field(default_factory=dict)
 
     def __len__(self) -> int:
         return len(self.positions)

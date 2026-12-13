@@ -1,6 +1,7 @@
 """Test scenes: small synthetic Scenes, the same bytes every run, so the console's checks know what to expect."""
 
 from dataclasses import replace
+from datetime import date
 from itertools import permutations
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from splatconv.quaternion import about
 from splatconv.render import reference_pixels
 from splatconv.scene import Scene
 from splatconv.scene_file import DEFAULT_CHUNK_SIZE, read_scene_file, write_scene_file
+from splatconv.scene_info import for_scene
 
 
 def _from_2m() -> dict:
@@ -199,6 +201,15 @@ TEST_PIXELS = {"faint": faint_pixels}
 # Test scenes cut into Chunks smaller than the default, so that there are several to cull.
 TEST_CHUNK_SIZES = {"surround": 64}
 
+# Test scenes are the same bytes every run, so the date they record as converted is fixed: the day Scene info began.
+CONVERTED = date(2026, 12, 13)
+
+
+def _chunks_offset(good: bytes) -> int:
+    """Where a Scene file's Chunks start: after the header and its Scene info, padded to 16 bytes."""
+    return 80 + -(-int.from_bytes(good[20:24], "big") // 16) * 16
+
+
 # Broken Scene files, each the one-Splat Scene file damaged in one way, so that the title's load failures can be run.
 BROKEN_SCENE_FILES = {
     "broken_magic": lambda good: b"XSPX" + good[4:],
@@ -207,6 +218,10 @@ BROKEN_SCENE_FILES = {
     "broken_truncated": lambda good: good[:-8],
     # The header counts two Splats, still one Chunk, where the file holds one.
     "broken_sizes": lambda good: good[:8] + (2).to_bytes(4, "big") + good[12:],
+    # The same Scene in the layout before Scene info, which readers no longer take: no length, no text.
+    "broken_layout": lambda good: good[:20] + bytes(4) + good[24:80] + good[_chunks_offset(good):],
+    # Scene info said to be 4000 bytes, running far past the file's end.
+    "broken_info": lambda good: good[:20] + (4000).to_bytes(4, "big") + good[24:],
 }
 
 
@@ -222,7 +237,9 @@ def write_test_scenes(out_dir: Path) -> list[Path]:
         write_ply(scene, ply_path)
         # The .ply carries no Start camera or background; those belong to the Test scene.
         from_ply = replace(read_ply(ply_path), start_position=scene.start_position,
-                           start_target=scene.start_target, background=scene.background)
+                           start_target=scene.start_target, background=scene.background,
+                           info=for_scene(ply_path, {"title": f"Test scene {name}", "licence": "CC0 1.0"},
+                                          CONVERTED))
         xsplat_path = out_dir / f"{name}.xsplat"
         write_scene_file(from_ply, xsplat_path, TEST_CHUNK_SIZES.get(name, DEFAULT_CHUNK_SIZE))
         # Rendered from the Scene file, so that the pixels expected are those of the values the console reads.

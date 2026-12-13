@@ -13,6 +13,7 @@ enum {
 	HEADER_SPLAT_COUNT = 8,
 	HEADER_CHUNK_COUNT = 12,
 	HEADER_CHUNK_SIZE = 16,
+	HEADER_INFO_BYTES = 20,
 	HEADER_START_POSITION = 24,
 	HEADER_START_TARGET = 36,
 	HEADER_BACKGROUND = 48,
@@ -30,9 +31,95 @@ enum {
 	SPLAT_COLOUR = 12,
 };
 
-static size_t splats_offset(uint32_t chunk_count)
+// The Scene info's bytes and the zeros after it, up to the next 16 bytes.
+static uint32_t padded(uint32_t info_bytes)
 {
-	return SCENE_HEADER_BYTES + (size_t)chunk_count * SCENE_CHUNK_BYTES;
+	return (info_bytes + 15) / 16 * 16;
+}
+
+static size_t splats_offset(const Scene *scene)
+{
+	return scene->chunks_offset + (size_t)scene->chunk_count * SCENE_CHUNK_BYTES;
+}
+
+// Whether text is UTF-8 as RFC 3629 has it, with no NUL: no overlong forms, no surrogates, nothing past U+10FFFF.
+// False with the offset of the first byte that isn't in at.
+static bool utf8_text(const uint8_t *text, uint32_t bytes, uint32_t *at)
+{
+	for (uint32_t i = 0; i < bytes;) {
+		*at = i;
+		const uint8_t lead = text[i];
+		uint32_t length;
+		uint32_t code;
+		uint32_t least;
+		if (lead == 0)
+			return false;
+		if (lead < 0x80) {
+			i++;
+			continue;
+		}
+		if ((lead & 0xE0) == 0xC0) {
+			length = 2;
+			code = lead & 0x1F;
+			least = 0x80;
+		} else if ((lead & 0xF0) == 0xE0) {
+			length = 3;
+			code = lead & 0x0F;
+			least = 0x800;
+		} else if ((lead & 0xF8) == 0xF0) {
+			length = 4;
+			code = lead & 0x07;
+			least = 0x10000;
+		} else {
+			return false;
+		}
+		if (bytes - i < length)
+			return false;
+		for (uint32_t k = 1; k < length; k++) {
+			if ((text[i + k] & 0xC0) != 0x80)
+				return false;
+			code = code << 6 | (text[i + k] & 0x3F);
+		}
+		if (code < least || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF))
+			return false;
+		i += length;
+	}
+	return true;
+}
+
+// Checks the Scene info the header says follows it, and its padding. False with the reason why.
+static bool check_info(const uint8_t *data, uint32_t bytes, uint32_t info_bytes, char reason[SCENE_REASON_BYTES])
+{
+#ifdef VIEWER_BREAK_LAYOUT
+	// Broken on purpose: no Scene info taken as the layout before it, which then loads.
+	if (info_bytes == 0)
+		return true;
+#endif
+	if (info_bytes == 0) {
+		snprintf(reason, SCENE_REASON_BYTES, "no Scene info, as in the layout before it; convert the Source again");
+		return false;
+	}
+	if (info_bytes > SCENE_INFO_MAX_BYTES) {
+		snprintf(reason, SCENE_REASON_BYTES, "Scene info of %u bytes, over the %u a Scene file holds",
+			(unsigned)info_bytes, (unsigned)SCENE_INFO_MAX_BYTES);
+		return false;
+	}
+	if ((uint64_t)bytes < (uint64_t)SCENE_HEADER_BYTES + padded(info_bytes)) {
+		snprintf(reason, SCENE_REASON_BYTES, "Scene info of %u bytes runs past the file's end", (unsigned)info_bytes);
+		return false;
+	}
+	uint32_t at = 0;
+	if (!utf8_text(data + SCENE_HEADER_BYTES, info_bytes, &at)) {
+		snprintf(reason, SCENE_REASON_BYTES, "Scene info isn't UTF-8 text (byte %u)", (unsigned)at);
+		return false;
+	}
+	for (uint32_t i = info_bytes; i < padded(info_bytes); i++) {
+		if (data[SCENE_HEADER_BYTES + i] != 0) {
+			snprintf(reason, SCENE_REASON_BYTES, "the padding after the Scene info isn't zeros");
+			return false;
+		}
+	}
+	return true;
 }
 
 bool scene_parse(const uint8_t *data, uint32_t bytes, Scene *scene, char reason[SCENE_REASON_BYTES])
@@ -66,14 +153,19 @@ bool scene_parse(const uint8_t *data, uint32_t bytes, Scene *scene, char reason[
 			(unsigned)SCENE_MAX_SPLATS);
 		return false;
 	}
-	const uint64_t expected = splats_offset(chunk_count) + (uint64_t)splat_count * SCENE_SPLAT_BYTES;
+	const uint32_t info_bytes = u32_at(data, HEADER_INFO_BYTES);
+	if (!check_info(data, bytes, info_bytes, reason))
+		return false;
+	scene->chunks_offset = SCENE_HEADER_BYTES + padded(info_bytes);
+	scene->chunk_count = chunk_count;
+	const uint64_t expected = splats_offset(scene) + (uint64_t)splat_count * SCENE_SPLAT_BYTES;
 	if (bytes != expected) {
 		snprintf(reason, SCENE_REASON_BYTES, "%u bytes, the header says %llu", (unsigned)bytes,
 			(unsigned long long)expected);
 		return false;
 	}
 	for (uint32_t c = 0; c < chunk_count; c++) {
-		const size_t at = SCENE_HEADER_BYTES + (size_t)c * SCENE_CHUNK_BYTES;
+		const size_t at = scene->chunks_offset + (size_t)c * SCENE_CHUNK_BYTES;
 		const uint32_t first = u32_at(data, at + CHUNK_FIRST_SPLAT);
 		const uint32_t count = u32_at(data, at + CHUNK_SPLAT_COUNT);
 		const uint32_t want_first = c * chunk_size;
@@ -85,9 +177,10 @@ bool scene_parse(const uint8_t *data, uint32_t bytes, Scene *scene, char reason[
 		}
 	}
 	scene->splat_count = splat_count;
-	scene->chunk_count = chunk_count;
 	scene->chunk_size = chunk_size;
 	scene->data = data;
+	scene->info = data + SCENE_HEADER_BYTES;
+	scene->info_bytes = info_bytes;
 	for (int i = 0; i < 3; i++) {
 		scene->start_position[i] = f32_at(data, HEADER_START_POSITION + 4 * (size_t)i);
 		scene->start_target[i] = f32_at(data, HEADER_START_TARGET + 4 * (size_t)i);
@@ -158,7 +251,7 @@ static void decode_rotation(const uint8_t *bytes, float q[4])
 
 void scene_chunk_box(const Scene *scene, uint32_t chunk, float box_min[3], float box_max[3])
 {
-	const size_t at = SCENE_HEADER_BYTES + (size_t)chunk * SCENE_CHUNK_BYTES;
+	const size_t at = scene->chunks_offset + (size_t)chunk * SCENE_CHUNK_BYTES;
 	for (int i = 0; i < 3; i++) {
 		box_min[i] = f32_at(scene->data, at + CHUNK_BOX_MIN + 4 * (size_t)i);
 		box_max[i] = f32_at(scene->data, at + CHUNK_BOX_MAX + 4 * (size_t)i);
@@ -168,8 +261,8 @@ void scene_chunk_box(const Scene *scene, uint32_t chunk, float box_min[3], float
 void scene_draw_record(const Scene *scene, uint32_t index, uint32_t words[DRAW_RECORD_WORDS])
 {
 	const uint8_t *const data = scene->data;
-	const size_t chunk = SCENE_HEADER_BYTES + (size_t)(index / scene->chunk_size) * SCENE_CHUNK_BYTES;
-	const uint8_t *const splat = data + splats_offset(scene->chunk_count) + (size_t)index * SCENE_SPLAT_BYTES;
+	const size_t chunk = scene->chunks_offset + (size_t)(index / scene->chunk_size) * SCENE_CHUNK_BYTES;
+	const uint8_t *const splat = data + splats_offset(scene) + (size_t)index * SCENE_SPLAT_BYTES;
 	// FORMAT.md, "Splat": position over the Chunk's box, scale log-encoded over its range.
 	float position[3];
 	float scale[3];

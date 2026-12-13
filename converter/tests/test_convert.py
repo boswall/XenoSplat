@@ -11,6 +11,9 @@ from splatconv.ply import write_ply
 from splatconv.scene import Scene
 from splatconv.scene_file import read_scene_file
 
+# Every Scene file needs a licence, or --no-licence; tests about anything else give one.
+LICENCE = ["--licence", "CC0 1.0"]
+
 
 def _about(axis, degrees):
     axis = np.asarray(axis, np.float64) / np.linalg.norm(axis)
@@ -56,7 +59,7 @@ def _splat_source(path, n, seed=1):
 
 def _convert(tmp_path, source, *options):
     out = tmp_path / "out.xsplat"
-    assert main(["convert", str(source), "-o", str(out), *options]) == 0
+    assert main(["convert", str(source), "-o", str(out), *LICENCE, *options]) == 0
     return read_scene_file(out)
 
 
@@ -149,7 +152,7 @@ def test_chunk_size_is_8192_unless_given(tmp_path):
     out = tmp_path / "out.xsplat"
 
     def header(*options):
-        assert main(["convert", str(source), "-o", str(out), *options]) == 0
+        assert main(["convert", str(source), "-o", str(out), *LICENCE, *options]) == 0
         data = out.read_bytes()
         # FORMAT.md: splat_count at 8, chunk_count at 12, chunk_size at 16.
         return [int.from_bytes(data[o:o + 4], "big") for o in (8, 12, 16)]
@@ -163,7 +166,7 @@ def test_a_source_missing_properties_fails_naming_them_and_writes_nothing(tmp_pa
     header += "".join(f"property float {n}\n" for n in ["x", "y", "z", "f_dc_0", "f_dc_1", "f_dc_2"]) + "end_header\n"
     (tmp_path / "s.ply").write_bytes(header.encode() + bytes(24))
 
-    assert main(["convert", str(tmp_path / "s.ply"), "-o", str(tmp_path / "out.xsplat")]) == 1
+    assert main(["convert", str(tmp_path / "s.ply"), "-o", str(tmp_path / "out.xsplat"), *LICENCE]) == 1
 
     error = capsys.readouterr().err
     assert ("missing properties opacity (or opacity_linear), scale_0, scale_1, scale_2, rot_0, rot_1, rot_2, rot_3"
@@ -183,18 +186,20 @@ def test_an_option_out_of_range_is_refused(tmp_path, option):
     source = _source(tmp_path / "s.ply", [[0.0, 0.0, 0.0]])
 
     with pytest.raises(SystemExit):
-        main(["convert", str(source), "-o", str(tmp_path / "out.xsplat"), *option])
+        main(["convert", str(source), "-o", str(tmp_path / "out.xsplat"), *LICENCE, *option])
 
 
 def test_convert_reports_splats_chunks_file_size_and_psnr(tmp_path, capsys):
     source = _source(tmp_path / "s.ply", [[0.1 * i, 0.0, 0.0] for i in range(30)])
     out = tmp_path / "out.xsplat"
 
-    assert main(["convert", str(source), "-o", str(out), "--chunk-size", "8"]) == 0
+    assert main(["convert", str(source), "-o", str(out), *LICENCE, "--chunk-size", "8"]) == 0
 
     report = capsys.readouterr().out
     size = out.stat().st_size
-    assert size == 80 + 48 * 4 + 16 * 30  # FORMAT.md: header, 4 Chunks, 30 Splats
+    info = int.from_bytes(out.read_bytes()[20:24], "big")
+    # FORMAT.md: header, Scene info padded to 16 bytes, 4 Chunks, 30 Splats
+    assert size == 80 + -(-info // 16) * 16 + 48 * 4 + 16 * 30
     assert f"30 Splats in 4 Chunks, {size:,} bytes" in report
     assert re.search(r"PSNR (\d+\.\d|inf) dB", report), report
 
@@ -222,7 +227,109 @@ TEST_ASSETS = Path(__file__).resolve().parents[2] / "assets" / "test"
 
 @pytest.mark.parametrize("source, floor", [("unicorn_top.ply", 59.8), ("bmx_top.splat", 66.7)])
 def test_a_real_source_keeps_the_psnr_floor_through_quantisation(tmp_path, capsys, source, floor):
-    assert main(["convert", str(TEST_ASSETS / source), "-o", str(tmp_path / "out.xsplat")]) == 0
+    assert main(["convert", str(TEST_ASSETS / source), "-o", str(tmp_path / "out.xsplat"), *LICENCE]) == 0
 
     psnr = float(re.search(r"PSNR (\d+\.\d) dB", capsys.readouterr().out).group(1))
     assert psnr >= floor
+
+
+SUPERSPLAT_LICENSE = """Title: BMX Bicycle
+Author: Eric Cornwell (https://superspl.at/user?id=eecorn)
+Source: https://superspl.at/scene/607618bb
+License: CC Attribution (Creative Commons Attribution)
+License URL: http://creativecommons.org/licenses/by/4.0/
+Requirements: Author must be credited. Commercial use is allowed.
+"""
+
+
+def _convert_info(tmp_path, *options):
+    source = _source(tmp_path / "bmx.ply", [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]])
+    out = tmp_path / "out.xsplat"
+    assert main(["convert", str(source), "-o", str(out), *options]) == 0
+    return read_scene_file(out).info
+
+
+def test_info_reads_superspl_ats_license_txt_into_the_scene_info(tmp_path):
+    (tmp_path / "license.txt").write_text(SUPERSPLAT_LICENSE, encoding="utf-8")
+
+    info = _convert_info(tmp_path, "--info", str(tmp_path / "license.txt"))
+
+    assert info["title"] == "BMX Bicycle"
+    assert info["author"] == "Eric Cornwell (https://superspl.at/user?id=eecorn)"
+    assert info["source"] == "https://superspl.at/scene/607618bb"
+    assert info["licence"] == ("CC Attribution (Creative Commons Attribution), "
+                               "http://creativecommons.org/licenses/by/4.0/")
+    assert "attribution" not in info
+
+
+def test_each_option_sets_its_field_and_overrides_info(tmp_path):
+    (tmp_path / "license.txt").write_text(SUPERSPLAT_LICENSE, encoding="utf-8")
+
+    info = _convert_info(tmp_path, "--info", str(tmp_path / "license.txt"), "--title", "A bicycle",
+                         "--author", "Someone", "--source", "https://example.org/bmx", "--licence", "CC BY 4.0",
+                         "--attribution", "Bicycle by Someone,\nafter Eric Cornwell")
+
+    assert info["title"] == "A bicycle"
+    assert info["author"] == "Someone"
+    assert info["source"] == "https://example.org/bmx"
+    assert info["licence"] == "CC BY 4.0"
+    assert info["attribution"] == "Bicycle by Someone,\nafter Eric Cornwell"
+
+
+def test_options_alone_set_the_scene_info_without_a_license_txt(tmp_path):
+    info = _convert_info(tmp_path, "--title", "Mine", "--licence", "CC0 1.0")
+
+    assert info["title"] == "Mine"
+    assert info["licence"] == "CC0 1.0"
+    assert "author" not in info and "source" not in info
+
+
+def test_the_converters_own_fields_are_always_written(tmp_path):
+    from datetime import date
+
+    from splatconv import __version__
+
+    info = _convert_info(tmp_path, "--no-licence")
+
+    assert info["changes"] == (f"Converted for the Xbox 360 by splatconv {__version__}: view-dependent colour removed, "
+                               "quantised to 16 bytes a Splat.")
+    assert info["converted"] == date.today().isoformat()
+    assert info["converter"] == f"splatconv {__version__}"
+    assert info["source_file"] == "bmx.ply"
+    assert "licence" not in info
+
+
+def test_no_licence_fails_and_writes_nothing_unless_no_licence_is_given(tmp_path, capsys):
+    source = _source(tmp_path / "s.ply", [[0.0, 0.0, 0.0]])
+
+    assert main(["convert", str(source), "-o", str(tmp_path / "out.xsplat"), "--title", "Unlicensed"]) == 1
+
+    assert "no licence" in capsys.readouterr().err
+    assert not (tmp_path / "out.xsplat").exists()
+
+
+def test_scene_info_over_4_kb_fails_with_its_size_and_writes_nothing(tmp_path, capsys):
+    source = _source(tmp_path / "s.ply", [[0.0, 0.0, 0.0]])
+
+    assert main(["convert", str(source), "-o", str(tmp_path / "out.xsplat"), *LICENCE,
+                 "--attribution", "x" * 4096]) == 1
+
+    assert "over the 4,096 a Scene file holds" in capsys.readouterr().err
+    assert not (tmp_path / "out.xsplat").exists()
+
+
+def test_characters_outside_the_viewers_font_are_kept_as_given(tmp_path):
+    info = _convert_info(tmp_path, "--title", "Zwierzyń — 森の道", "--author", "Ŝ😀", *LICENCE)
+
+    assert info["title"] == "Zwierzyń — 森の道"
+    assert info["author"] == "Ŝ😀"
+
+
+def test_the_report_lists_the_scene_info_written(tmp_path, capsys):
+    from splatconv import __version__
+
+    _convert_info(tmp_path, "--title", "Listed", *LICENCE)
+
+    report = capsys.readouterr().out
+    assert "Scene info:\n  title: Listed\n  licence: CC0 1.0\n" in report
+    assert f"  converter: splatconv {__version__}\n" in report

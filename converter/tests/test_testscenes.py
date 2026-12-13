@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 
+from splatconv import __version__
 from splatconv.cli import main
 from splatconv.pixels_file import read_expected_pixels
 from splatconv.render import TOLERANCE
@@ -28,22 +29,47 @@ def test_one_splat_scene_file_is_big_endian_at_the_format_specs_offsets(tmp_path
     data = (tmp_path / "one_splat.xsplat").read_bytes()
 
     # Expected bytes worked out by hand from FORMAT.md.
-    assert len(data) == 80 + 48 + 16
+    info = (b"title: Test scene one_splat\n"
+            b"licence: CC0 1.0\n"
+            b"changes: Converted for the Xbox 360 by splatconv " + __version__.encode() +
+            b": view-dependent colour removed, quantised to 16 bytes a Splat.\n"
+            b"converted: 2026-12-13\n"
+            b"converter: splatconv " + __version__.encode() + b"\n"
+            b"source_file: one_splat.ply\n")
+    chunks = 80 + -(-len(info) // 16) * 16
+    assert len(data) == chunks + 48 + 16
     assert data[0:4] == b"XSPL"
     assert data[4:8] == bytes.fromhex("00000001")  # version
     assert data[8:12] == bytes.fromhex("00000001")  # splat_count
     assert data[12:16] == bytes.fromhex("00000001")  # chunk_count
     assert data[16:20] == bytes.fromhex("00002000")  # chunk_size 8192
+    assert data[20:24] == len(info).to_bytes(4, "big")  # info_bytes
     assert data[24:36] == bytes.fromhex("00000000 00000000 40000000")  # start_position (0, 0, 2.0f)
     assert data[48:52] == bytes.fromhex("00000000")  # black background
+    assert data[80:80 + len(info)] == info
+    assert data[80 + len(info):chunks] == bytes(chunks - 80 - len(info))
     # Chunk 0
-    assert data[80 + 24:80 + 32] == bytes.fromhex("00000000 00000001")  # first_splat, splat_count
-    assert data[80 + 32:80 + 36] == bytes.fromhex("c0135d8e")  # log_scale_min = ln(0.1) as f32
-    # Splat 0
-    splat = data[128:144]
+    assert data[chunks + 24:chunks + 32] == bytes.fromhex("00000000 00000001")  # first_splat, splat_count
+    assert data[chunks + 32:chunks + 36] == bytes.fromhex("c0135d8e")  # log_scale_min = ln(0.1) as f32
+    # Splat 0, on 16 bytes
+    splat = data[chunks + 48:chunks + 64]
+    assert (chunks + 48) % 16 == 0
     assert splat[0:9] == bytes(9)  # position and scale at the bottom of empty ranges
     assert splat[9:12] == bytes.fromhex("102040")  # identity: largest is w, the others 0 -> q = 64
     assert splat[12:16] == bytes([255, 128, 64, 204])  # colour (1, 0.5, 0.25), opacity 0.8
+
+
+def test_every_test_scene_is_cc0_and_named_with_a_fixed_conversion_date(tmp_path):
+    main(["testscenes", "-o", str(tmp_path)])
+
+    for path in sorted(tmp_path.glob("*.xsplat")):
+        if path.stem.startswith("broken_"):
+            continue
+        info = read_scene_file(path).info
+        assert info["title"] == f"Test scene {path.stem}"
+        assert info["licence"] == "CC0 1.0"
+        assert info["converted"] == "2026-12-13"
+        assert info["source_file"] == f"{path.stem}.ply"
 
 
 def test_test_scenes_are_the_same_bytes_every_run(tmp_path):
@@ -98,6 +124,24 @@ def test_broken_sizes_claims_more_splats_than_the_file_holds(tmp_path):
     assert len(broken) == len(good) and broken[:8] == good[:8] and broken[12:] == good[12:]
     assert broken[8:12] == bytes.fromhex("00000002")  # splat_count 2, still one Chunk of 8192
     with pytest.raises(SceneFileError, match=f"{len(good)} bytes, the header says {len(good) + SPLAT.itemsize}"):
+        read_scene_file(path)
+
+
+def test_broken_layout_is_the_good_scene_in_the_layout_before_scene_info(tmp_path):
+    good, broken, path = _broken(tmp_path, "broken_layout")
+    chunks = 80 + -(-int.from_bytes(good[20:24], "big") // 16) * 16
+
+    assert broken == good[:20] + bytes(4) + good[24:80] + good[chunks:]
+    with pytest.raises(SceneFileError, match="no Scene info"):
+        read_scene_file(path)
+
+
+def test_broken_info_claims_more_scene_info_than_the_file_holds(tmp_path):
+    good, broken, path = _broken(tmp_path, "broken_info")
+
+    assert len(broken) == len(good) and broken[:20] == good[:20] and broken[24:] == good[24:]
+    assert broken[20:24] == (4000).to_bytes(4, "big")
+    with pytest.raises(SceneFileError, match="Scene info of 4000 bytes runs past the file's end"):
         read_scene_file(path)
 
 
@@ -251,7 +295,9 @@ def test_surround_test_scene_has_chunks_wholly_behind_its_start_camera_and_draws
     main(["testscenes", "-o", str(tmp_path)])
     data = (tmp_path / "surround.xsplat").read_bytes()
     header = np.frombuffer(data, HEADER, count=1)[0]
-    chunks = np.frombuffer(data, CHUNK, count=int(header["chunk_count"]), offset=HEADER.itemsize)
+    # After the header and its Scene info, padded to 16 bytes (FORMAT.md).
+    offset = HEADER.itemsize + -(-int(header["info_bytes"]) // 16) * 16
+    chunks = np.frombuffer(data, CHUNK, count=int(header["chunk_count"]), offset=offset)
     eye = header["start_position"].astype(np.float64)
     forward = header["start_target"].astype(np.float64) - eye
     forward /= np.linalg.norm(forward)

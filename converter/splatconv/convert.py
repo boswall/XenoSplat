@@ -1,11 +1,13 @@
 """Converting a Source into a Scene file: turning it Y up, ordering it into Chunks, writing it, and measuring what
 quantisation cost."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
+from datetime import date
 from pathlib import Path
 
 import numpy as np
 
+from splatconv import scene_info
 from splatconv.camera import FOV_Y, Camera
 from splatconv.ply import SourceError, read_ply
 from splatconv.quaternion import about, matrices, multiply
@@ -87,6 +89,25 @@ def psnr(a: np.ndarray, b: np.ndarray) -> float:
     return float("inf") if mse == 0 else float(10 * np.log10(255.0 ** 2 / mse))
 
 
+# What superspl.at's license.txt calls each field it gives, and the Scene info key it goes to. License URL joins the
+# licence.
+_LICENSE_TXT = {"Title": "title", "Author": "author", "Source": "source", "License": "licence"}
+
+
+def read_license_txt(path: Path) -> dict[str, str]:
+    """The Scene info a superspl.at license.txt gives: its Title, Author, Source, and License with its License URL.
+    Other lines are ignored."""
+    given = {}
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        name, colon, value = line.partition(":")
+        if colon and value.strip():
+            given[name.strip()] = value.strip()
+    info = {key: given[name] for name, key in _LICENSE_TXT.items() if name in given}
+    if "License URL" in given:
+        info["licence"] = f"{info['licence']}, {given['License URL']}" if "licence" in info else given["License URL"]
+    return info
+
+
 def _count(n: int, noun: str) -> str:
     return f"{n:,} {noun}{'' if n == 1 else 's'}"
 
@@ -102,30 +123,42 @@ class Report:
     file_size: int
     psnr: float
     dropped: int
+    info: dict[str, str] = field(default_factory=dict)
 
     def __str__(self) -> str:
+        # Each field on a line of its own; a value that runs over several lines continues indented.
+        lines = "".join(f"\n  {key}: " + value.replace("\n", "\n    ") for key, value in self.info.items())
         return (f"{self.path}: {_count(self.splat_count, 'Splat')} in {_count(self.chunk_count, 'Chunk')}, "
                 f"{self.file_size:,} bytes\n"
                 f"dropped {_count(self.dropped, 'Splat')} too faint to draw\n"
-                f"PSNR {self.psnr:.1f} dB at the Start camera, against the Source's values before quantisation")
+                f"PSNR {self.psnr:.1f} dB at the Start camera, against the Source's values before quantisation\n"
+                f"Scene info:{lines}")
 
 
 def convert(source: Path, out: Path, up: str = DEFAULT_UP, rotate: tuple[float, float, float] = (0.0, 0.0, 0.0),
-            background: tuple[float, float, float] = (0.0, 0.0, 0.0), chunk_size: int = DEFAULT_CHUNK_SIZE) -> Report:
+            background: tuple[float, float, float] = (0.0, 0.0, 0.0), chunk_size: int = DEFAULT_CHUNK_SIZE,
+            info: dict[str, str] | None = None, no_licence: bool = False) -> Report:
     """Reads a Source, turns it Y up and then by rotate (degrees about X, then Y, then Z), and writes it as a Scene
-    file over the background given (R, G, B in display space, 0 to 1), in Chunks of chunk_size Splats."""
+    file over the background given (R, G, B in display space, 0 to 1), in Chunks of chunk_size Splats, with the Scene
+    info given (title, author, source, licence, attribution) and the converter's own. Refuses a Scene with no licence
+    unless no_licence."""
     if up not in UP_TURNS:
         raise ValueError(f"up is one of {', '.join(sorted(UP_TURNS))}, not {up!r}")
+    info = scene_info.for_scene(source, info or {}, date.today())
+    if "licence" not in info and not no_licence:
+        raise ValueError("no licence: give one with --info or --licence, or pass --no-licence to write the Scene "
+                         "without one")
+    scene_info.encode(info)  # over 4 KB fails here, before the Source is read
     q = UP_TURNS[up]
     for axis, degrees in zip(np.eye(3), rotate):
         q = multiply(about(axis, degrees), q)
     source_scene = read_source(source)
     scene = drawable(source_scene)
     scene = in_morton_order(with_start_camera(turn(scene, q)))
-    scene = replace(scene, background=np.asarray(background, np.float64))
+    scene = replace(scene, background=np.asarray(background, np.float64), info=info)
     write_scene_file(scene, out, chunk_size)
     stored = read_scene_file(out)
     camera = Camera.start(stored)
     return Report(path=Path(out), splat_count=len(stored), chunk_count=-(-len(stored) // chunk_size),
                   file_size=Path(out).stat().st_size, psnr=psnr(render(scene, camera)[0], render(stored, camera)[0]),
-                  dropped=len(source_scene) - len(scene))
+                  dropped=len(source_scene) - len(scene), info=stored.info)

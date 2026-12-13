@@ -4,7 +4,7 @@ import argparse
 import sys
 
 from splatconv.camera import FAR, NEAR, Camera
-from splatconv.convert import DEFAULT_UP, UP_TURNS, convert
+from splatconv.convert import DEFAULT_UP, UP_TURNS, convert, read_license_txt
 from splatconv.pixels_file import write_expected_pixels
 from splatconv.ply import SourceError
 from splatconv.render import reference_pixels
@@ -63,6 +63,15 @@ def main(argv: list[str] | None = None) -> int:
                       help="the colour behind the Scene, each 0 to 1 in display space (default black)")
     convert_command.add_argument("--chunk-size", type=_positive, default=DEFAULT_CHUNK_SIZE,
                       help=f"Splats in each Chunk (default {DEFAULT_CHUNK_SIZE})")
+    convert_command.add_argument("--info", metavar="LICENSE_TXT",
+                      help="superspl.at's license.txt, for the Scene info's title, author, source and licence")
+    for name, what in (("title", "the Scene's title"), ("author", "who made the Source"),
+                       ("source", "where the Source came from, such as its page"),
+                       ("licence", "the licence the Scene is under"),
+                       ("attribution", "the credit the licence asks for; may run over several lines")):
+        convert_command.add_argument(f"--{name}", dest=f"info_{name}", help=f"{what}, over any --info gives")
+    convert_command.add_argument("--no-licence", action="store_true",
+                      help="write the Scene file even with no licence from --info or --licence")
 
     testscenes = commands.add_parser("testscenes", help="write every Test scene as .ply, .xsplat and .pixels")
     testscenes.add_argument("-o", "--out", required=True, help="folder to write them into")
@@ -80,8 +89,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "convert":
         try:
+            info = read_license_txt(args.info) if args.info else {}
+            for key in ("title", "author", "source", "licence", "attribution"):
+                if getattr(args, f"info_{key}") is not None:
+                    info[key] = getattr(args, f"info_{key}")
             print(convert(args.source, args.out, up=args.up, rotate=args.rotate, background=args.background,
-                          chunk_size=args.chunk_size))
+                          chunk_size=args.chunk_size, info=info, no_licence=args.no_licence))
         except (SourceError, ValueError, OSError) as e:
             print(f"splatconv: {e}", file=sys.stderr)
             return 1

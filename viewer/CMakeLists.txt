@@ -24,9 +24,11 @@ project(splat C)
 #   reach       each quad reaches half way to where its Splat's alpha falls to 1/255 (faint's 1-sigma pixels fail)
 #   workers     each sort worker places its Splats as if the slices before its own were empty (overlap's stacks fail)
 #   reload      a Scene loaded again in one run gets zero Draw records (a check run's pixels after loading again fail)
+#   layout      a Scene file with no Scene info, the layout before it, loads (broken_layout loads, with no FAIL)
 set(VIEWER_BREAK "" CACHE STRING
 	"Break the drawing core or the Check title on purpose: a list of the breaks above; empty for none")
-set(breaks focal heading quaternion dilation start pitch roll sort follow still fence bench cull reach workers reload)
+set(breaks focal heading quaternion dilation start pitch roll sort follow still fence bench cull reach workers reload
+	layout)
 foreach(break_name IN LISTS VIEWER_BREAK)
 	if(NOT break_name IN_LIST breaks)
 		message(FATAL_ERROR "VIEWER_BREAK=${VIEWER_BREAK}: ${break_name} isn't one of ${breaks}")
