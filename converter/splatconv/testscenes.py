@@ -201,6 +201,17 @@ TEST_PIXELS = {"faint": faint_pixels}
 # Test scenes cut into Chunks smaller than the default, so that there are several to cull.
 TEST_CHUNK_SIZES = {"surround": 64}
 
+# What a Test scene's Scene info has besides its title and CC0 licence: many is written as --no-licence writes it,
+# and overlap with an attribution long enough to wrap, over two lines of its own, holding characters xsdk's font
+# lacks (a CJK character and an emoji), which the Viewer shows as "?".
+TEST_INFO = {
+    "many": {"licence": None},
+    "overlap": {"attribution": "\u6771\u4eac \U0001F984 Three stacks of Splats, red over green over blue, made by "
+                               "XenoSplat's Test scene maker to check that the sort draws the nearest Splat last, "
+                               "whichever way the camera looks at them.\n"
+                               "Free to use for anything, with or without this line."},
+}
+
 # Test scenes are the same bytes every run, so the date they record as converted is fixed: the day Scene info began.
 CONVERTED = date(2026, 12, 13)
 
@@ -238,8 +249,8 @@ def write_test_scenes(out_dir: Path) -> list[Path]:
         # The .ply carries no Start camera or background; those belong to the Test scene.
         from_ply = replace(read_ply(ply_path), start_position=scene.start_position,
                            start_target=scene.start_target, background=scene.background,
-                           info=for_scene(ply_path, {"title": f"Test scene {name}", "licence": "CC0 1.0"},
-                                          CONVERTED))
+                           info=for_scene(ply_path, {"title": f"Test scene {name}", "licence": "CC0 1.0",
+                                                     **TEST_INFO.get(name, {})}, CONVERTED))
         xsplat_path = out_dir / f"{name}.xsplat"
         write_scene_file(from_ply, xsplat_path, TEST_CHUNK_SIZES.get(name, DEFAULT_CHUNK_SIZE))
         # Rendered from the Scene file, so that the pixels expected are those of the values the console reads.

@@ -13,6 +13,7 @@
 #include "xsdk/kernel.h"
 #include "xsdk/log.h"
 #include "xsdk/present.h"
+#include "xsdk/text.h"
 
 enum {
 	SCREENS_TXT_BYTES = 1024,
@@ -23,6 +24,8 @@ enum {
 	SWAPS = 10,
 	// The most frames a load may take: ten seconds of them.
 	LOAD_FRAMES = 600,
+	// Frames past a load that its credit should be gone by: five seconds and a tenth.
+	CREDIT_GONE_FRAMES = SCREENS_CREDIT_SECONDS * 60 + 6,
 	// The fewest pixels of the loading screen's bar along its row: more than half the frame's width, which no line of
 	// text the screens draw there would reach in either colour alone.
 	BAR_PIXELS = CORE_FRAME_WIDTH / 2,
@@ -43,6 +46,16 @@ enum { SCENES_COUNT = sizeof scenes_order / sizeof scenes_order[0] };
 enum { FIRST_ENTRY = 2, SECOND_ENTRY = 3, BROKEN_ENTRY = 4, BIG_ENTRY = 1 };
 static const char *const first_pixels = "scenes/one_splat.pixels";
 static const char *const second_pixels = "scenes/Overlap.pixels";
+// What the screens should draw, worked out by hand from the Test scenes' Scene info (converter/splatconv/
+// testscenes.py): the browser's first row under the list for its first two entries; the credit after one_splat's
+// load; the info page's licence rows, and the first row of Overlap's attribution, its CJK characters and emoji drawn
+// as "?", wrapped at the row's 57 cells.
+static const char grid_detail[] = "Test scene grid";
+static const char many_detail[] = "Test scene many";
+static const char one_splat_credit[] = "Test scene one_splat \xC2\xB7 CC0 1.0";
+static const char licence_row[] = "Licence: CC0 1.0";
+static const char no_licence_row[] = "Licence: No licence given";
+static const char attribution_row[] = "Attribution: ?? ? Three stacks of Splats, red over green";
 // The first Scene's background, which the pause menu's backdrop dims to the same black.
 static const uint32_t first_background_argb = 0xFF000000;
 
@@ -126,6 +139,57 @@ static bool run_no_scenes(Run *run, const Core *core, const char *folder, const 
 	return ran;
 }
 
+// The hash of text as the screens draw it, a row at their size in their text's colour, from a frame of its own drawn
+// at y: the reference a row of a screen is checked against. The frame's resolve clears to the screens' background,
+// as theirs does, so that their next frame draws over what they expect.
+static bool reference_hash(Run *run, uint32_t y, const char *text, uint32_t *hash)
+{
+	uint32_t address;
+	const NTSTATUS status = xsdk_present_begin(&address, CORE_BEGIN_TIMEOUT_MS);
+	if (!NT_SUCCESS(status)) {
+		xsdk_log_write("splat: xsdk_present_begin failed: 0x%08X", (unsigned)status);
+		return false;
+	}
+	xsdk_gpu_set_target(CORE_FRAME_WIDTH, CORE_FRAME_HEIGHT);
+	xsdk_text_draw(SCREENS_SAFE_LEFT, (int32_t)y, SCREENS_SCALE, SCREENS_TEXT_ARGB, text);
+	xsdk_gpu_resolve(address, CORE_FRAME_WIDTH, CORE_FRAME_HEIGHT, screens_background(&run->screens));
+	uint32_t count = 0;
+	const bool hashed = text_hash(address, y, SCREENS_ROW, SCREENS_TEXT_ARGB, hash, &count);
+	xsdk_present_end();
+	return hashed;
+}
+
+// Checks that one of rows rows from top of the frame resolved to address holds exactly the text whose reference hash
+// is expected: one check named name. Returns whether it could look.
+static bool check_text_among_rows(uint32_t address, uint32_t top, uint32_t rows, uint32_t expected, const char *text,
+	const char *name)
+{
+	bool found = false;
+	for (uint32_t row = 0; row < rows && !found; row++) {
+		uint32_t hash = 0;
+		uint32_t count = 0;
+		if (!text_hash(address, top + row * SCREENS_ROW, SCREENS_ROW, SCREENS_TEXT_ARGB, &hash, &count))
+			return false;
+		found = count > 0 && hash == expected;
+	}
+	if (!found)
+		xsdk_log_write("splat: no row from y %u of %u rows held \"%s\" as drawn on its own", (unsigned)top,
+			(unsigned)rows, text);
+	check(name, found);
+	return true;
+}
+
+// Draws a frame and checks one of its rows from top holds text. False if a frame couldn't be begun or read.
+static bool check_drawn_text(Run *run, uint32_t top, uint32_t rows, const char *text, const char *name)
+{
+	uint32_t expected = 0;
+	if (!reference_hash(run, top, text, &expected) || !draw_open_frame(run, 0, 0, false, NULL))
+		return false;
+	const bool looked = check_text_among_rows(run->address, top, rows, expected, text, name);
+	xsdk_present_end();
+	return looked;
+}
+
 // Checks the browser's list of the Scenes folder against scenes_order.
 static void check_order(const Run *run)
 {
@@ -196,6 +260,18 @@ static bool choose_and_load(Run *run, uint32_t entry, ScreensEvents *events)
 static bool pause_and_choose(Run *run, ScreensMenuEntry entry, ScreensEvents *events)
 {
 	return press(run, INPUT_GAMEPAD_START, NULL) && choose(run, entry, events);
+}
+
+// The rows under the list: the first entry's title, then the second's once the highlight moves to it. False if a
+// frame couldn't be begun.
+static bool run_detail(Run *run)
+{
+	return check_drawn_text(run, SCREENS_DETAIL_TOP, 1, grid_detail,
+			   "the browser shows the highlighted Scene's title under its list") &&
+		press(run, INPUT_GAMEPAD_DPAD_DOWN, NULL) &&
+		check_drawn_text(run, SCREENS_DETAIL_TOP, 1, many_detail,
+			"the title under the browser's list changes as the highlight moves") &&
+		press(run, INPUT_GAMEPAD_DPAD_UP, NULL);
 }
 
 // Moves through the list: the D-pad and the left stick an entry each, the shoulders a page, stopping at the ends.
@@ -321,6 +397,29 @@ static bool run_load(Run *run, const ExpectedPixels *first)
 	return check_flight_pixels(run, first, "A in the browser, from the Start camera: ");
 }
 
+// The credit just after the first load, on the safe area's last row, then gone once its time is up. False if a frame
+// couldn't be begun.
+static bool run_credit(Run *run)
+{
+	const uint32_t credit_top = SCREENS_SAFE_BOTTOM - SCREENS_ROW;
+	if (!check_drawn_text(run, credit_top, 1, one_splat_credit, "the credit is drawn after a load"))
+		return false;
+	for (uint32_t i = 0; i < CREDIT_GONE_FRAMES; i++)
+		if (!tick(run, 0, 0, NULL))
+			return false;
+	if (!draw_open_frame(run, 0, 0, false, NULL))
+		return false;
+	uint32_t hash = 0;
+	uint32_t count = 0;
+	const bool looked = text_hash(run->address, credit_top, SCREENS_ROW, SCREENS_TEXT_ARGB, &hash, &count);
+	xsdk_present_end();
+	if (looked) {
+		xsdk_log_write("splat: the credit's row held %u pixels of text after five seconds", (unsigned)count);
+		check("the credit is gone once five seconds have passed", count == 0);
+	}
+	return looked;
+}
+
 // The pause menu over a flight away from the Start camera: Resume, Start and B each return to the flight with the
 // camera where it was; Back to the Start camera returns to it; the menu shows the flight dimmed; the info page opens
 // and B leaves it. False if a frame couldn't be begun.
@@ -363,7 +462,9 @@ static bool run_pause(Run *run, const ExpectedPixels *first)
 			(unsigned)text, (unsigned)highlight);
 		check("Scene info in the pause menu opens the info page", text > 0 && highlight == 0);
 	}
-	return info && press(run, INPUT_GAMEPAD_B, NULL) &&
+	return info &&
+		check_drawn_text(run, SCREENS_LIST_TOP, SCREENS_PAGE_ROWS, licence_row, "the info page shows the licence") &&
+		press(run, INPUT_GAMEPAD_B, NULL) &&
 		check_row_highlighted(run, SCREENS_MENU_INFO, first_background_argb,
 			"B on the info page goes back to the pause menu") &&
 		press(run, INPUT_GAMEPAD_B, NULL);
@@ -384,7 +485,11 @@ static bool run_switch(Run *run, const ExpectedPixels *second)
 	if (!pause_and_choose(run, SCREENS_MENU_OPEN, NULL) || !choose_and_load(run, SECOND_ENTRY, &events))
 		return false;
 	check_loaded(run, &events, SECOND_ENTRY, "A in the browser after Open another scene loads the Scene chosen");
-	return check_flight_pixels(run, second, "after switching Scenes, from the Start camera: ");
+	return check_flight_pixels(run, second, "after switching Scenes, from the Start camera: ") &&
+		pause_and_choose(run, SCREENS_MENU_INFO, NULL) &&
+		check_drawn_text(run, SCREENS_LIST_TOP, SCREENS_PAGE_ROWS, attribution_row,
+			"the info page wraps a long attribution, characters the font lacks as \"?\"") &&
+		press(run, INPUT_GAMEPAD_B, NULL) && press(run, INPUT_GAMEPAD_B, NULL);
 }
 
 // Draws a frame of the browser after a failed load, and checks the message's words begin with opening and hold
@@ -443,6 +548,11 @@ static bool run_drop_and_load(Run *run)
 	if (!ran)
 		return false;
 	check_loaded(run, &events, BIG_ENTRY, "a Scene memory can hold only alone loads, the Scene flown dropped for it");
+	if (!pause_and_choose(run, SCREENS_MENU_INFO, NULL) ||
+		!check_drawn_text(run, SCREENS_LIST_TOP, SCREENS_PAGE_ROWS, no_licence_row,
+			"the info page says \"No licence given\" for a Scene with none") ||
+		!press(run, INPUT_GAMEPAD_B, NULL) || !press(run, INPUT_GAMEPAD_B, NULL))
+		return false;
 	// The swaps start on the second Scene, as they end on it.
 	return pause_and_choose(run, SCREENS_MENU_OPEN, NULL) && choose_and_load(run, SECOND_ENTRY, &events);
 }
@@ -526,8 +636,9 @@ static bool run_scenes(Run *run)
 	ran = ran && tick(run, 0, 0, NULL) && tick(run, 0, 0, NULL);
 	if (ran)
 		check_order(run);
-	ran = ran && run_moves(run) && run_load(run, &first) && run_pause(run, &first) && run_switch(run, &second) &&
-		run_broken(run, &second) && run_memory(run) && run_swaps(run);
+	ran = ran && run_detail(run) && run_moves(run) && run_load(run, &first) && run_credit(run) &&
+		run_pause(run, &first) && run_switch(run, &second) && run_broken(run, &second) && run_memory(run) &&
+		run_swaps(run);
 	ScreensEvents events = { 0 };
 	if (ran && (ran = pause_and_choose(run, SCREENS_MENU_QUIT, &events)))
 		check("Quit in the pause menu ends the screens", events.ended);

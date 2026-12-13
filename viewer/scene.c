@@ -155,26 +155,59 @@ static bool check_info(const uint8_t *data, uint32_t bytes, uint32_t info_bytes,
 	return true;
 }
 
-bool scene_title(const uint8_t *data, uint32_t bytes, char *title, size_t title_bytes)
+bool scene_head(const uint8_t *data, uint32_t bytes, SceneHead *head)
 {
 	if (bytes < SCENE_HEADER_BYTES || memcmp(data, "XSPL", 4) != 0 || u32_at(data, HEADER_VERSION) != VERSION)
 		return false;
 	const uint32_t info_bytes = u32_at(data, HEADER_INFO_BYTES);
-	if (info_bytes > SCENE_INFO_MAX_BYTES || bytes - SCENE_HEADER_BYTES < info_bytes)
+	uint32_t at = 0;
+	if (info_bytes == 0 || info_bytes > SCENE_INFO_MAX_BYTES || bytes - SCENE_HEADER_BYTES < info_bytes ||
+		!utf8_text(data + SCENE_HEADER_BYTES, info_bytes, &at) ||
+		!info_lines(data + SCENE_HEADER_BYTES, info_bytes, &at))
 		return false;
-	static const char key[] = "title: ";
-	const char *const info = (const char *)data + SCENE_HEADER_BYTES;
-	for (uint32_t at = 0; at < info_bytes;) {
-		const char *const line = info + at;
-		const char *const end = memchr(line, '\n', info_bytes - at);
-		const uint32_t length = end ? (uint32_t)(end - line) : info_bytes - at;
-		if (length > sizeof key - 1 && memcmp(line, key, sizeof key - 1) == 0) {
-			snprintf(title, title_bytes, "%.*s", (int)(length - (sizeof key - 1)), line + sizeof key - 1);
-			return true;
+	*head = (SceneHead){ .splat_count = u32_at(data, HEADER_SPLAT_COUNT),
+		.chunk_count = u32_at(data, HEADER_CHUNK_COUNT),
+		.info = data + SCENE_HEADER_BYTES,
+		.info_bytes = info_bytes };
+	return true;
+}
+
+// Copies length bytes of text to value at *at, as many whole UTF-8 characters as fit with the terminator.
+static void append(char *value, size_t bytes, size_t *at, const uint8_t *text, size_t length)
+{
+	size_t take = length < bytes - 1 - *at ? length : bytes - 1 - *at;
+	if (take < length)
+		while (take > 0 && (text[take] & 0xC0) == 0x80)
+			take--;
+	memcpy(value + *at, text, take);
+	*at += take;
+	value[*at] = '\0';
+}
+
+bool scene_info_value(const uint8_t *info, uint32_t info_bytes, const char *key, char *value, size_t bytes)
+{
+	value[0] = '\0';
+	const size_t key_length = strlen(key);
+	bool found = false;
+	size_t at = 0;
+	for (uint32_t i = 0; i < info_bytes;) {
+		const uint8_t *const line = info + i;
+		const uint8_t *const newline = memchr(line, '\n', info_bytes - i);
+		const uint32_t length = newline ? (uint32_t)(newline - line) : info_bytes - i;
+		i += length + 1;
+		if (found) {
+			// A line starting with a space continues the value; any other ends it.
+			if (length == 0 || line[0] != ' ')
+				break;
+			append(value, bytes, &at, (const uint8_t *)"\n", 1);
+			append(value, bytes, &at, line + 1, length - 1);
+		} else if (length >= key_length + 2 && memcmp(line, key, key_length) == 0 && line[key_length] == ':' &&
+			line[key_length + 1] == ' ') {
+			found = true;
+			append(value, bytes, &at, line + key_length + 2, length - key_length - 2);
 		}
-		at += length + 1;
 	}
-	return false;
+	return found;
 }
 
 bool scene_parse(const uint8_t *data, uint32_t bytes, Scene *scene, char reason[SCENE_REASON_BYTES])

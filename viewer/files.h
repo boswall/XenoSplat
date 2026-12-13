@@ -25,6 +25,10 @@ typedef void (*FilesReport)(void *context, const uint8_t *data, uint32_t read, u
 NTSTATUS files_read_reporting(
 	const char *name, uint32_t max_bytes, uint8_t **data, uint32_t *bytes, FilesReport report, void *context);
 
+// Reads up to max_bytes from the start of the file into data, the bytes read into bytes: less for a shorter file.
+// Failures as files_read's.
+NTSTATUS files_read_start(const char *name, uint8_t *data, uint32_t max_bytes, uint32_t *bytes);
+
 // Why files_read returned status, in words, for a failure's message; the call that failed has logged its own line.
 const char *files_read_failure(NTSTATUS status);
 

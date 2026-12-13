@@ -14,7 +14,13 @@
 // - Pause menu, over the flight's last frame, kept and dimmed, with the sort's workers idle: A chooses the entry
 //   highlighted (ScreensMenuEntry); B or Start resumes; the D-pad or left stick moves one entry, a shoulder button to
 //   the first or last.
-// - Info page: B goes back to the pause menu.
+// - Info page: everything the Scene file says of its Scene, and its numbers. B goes back to the pause menu; the D-pad
+//   or left stick scrolls a row, the shoulder buttons a page.
+//
+// The browser shows the highlighted Scene's title, Splat count and licence under its list, read from the start of
+// that one file. For five seconds after each load the credit, "title · author · licence" (the title alone when the
+// Scene gives no licence), shows in the bottom left corner, fading over its last second. Characters the font lacks
+// show as "?" (glyphs.h).
 //
 // Every call is the drawing thread's: loading makes GPU calls, and the GPU layer holds no locks.
 #ifndef SPLAT_SCREENS_H
@@ -52,7 +58,15 @@ enum {
 	SCREENS_BAR_TOP = SCREENS_LIST_TOP + 2 * SCREENS_ROW,
 	// Why a load failed: its reason, and the names of the file and of the Scene dropped for it.
 	SCREENS_FAILURE_BYTES = CORE_REASON_BYTES + 2 * FILES_NAME_BYTES + 96,
-	// The rows under the list, above the hint, where a failed load says why.
+	// The info page's rows, from the list's first row to the hint's.
+	SCREENS_PAGE_ROWS = (SCREENS_SAFE_BOTTOM - 2 * SCREENS_ROW - SCREENS_LIST_TOP) / SCREENS_ROW,
+	// The info page's text, wrapped: Scene info's most, labelled, with the file's numbers.
+	SCREENS_INFO_PAGE_BYTES = 2 * SCENE_INFO_MAX_BYTES,
+	// The credit's most rows, the last on the safe area's last row, and how long it shows.
+	SCREENS_CREDIT_ROWS = 2,
+	SCREENS_CREDIT_SECONDS = 5,
+	SCREENS_CREDIT_BYTES = 512,
+	// The rows under the list, above the hint, where a failed load says why, or the highlighted Scene is described.
 	SCREENS_DETAIL_ROWS = 3,
 	SCREENS_DETAIL_TOP = SCREENS_SAFE_BOTTOM - (2 + SCREENS_DETAIL_ROWS) * SCREENS_ROW,
 	// Room for "folder/name" from any folder and name, though the listing keeps only those whose path fits
@@ -111,6 +125,18 @@ typedef struct {
 	// The direction held to move through a list, -1, 0 or 1 entries or pages, and when it next moves again.
 	int32_t held_step;
 	double next_repeat;
+	// The highlighted entry's title, Splat count and licence, a row each, and the entry they describe (UINT32_MAX for
+	// none yet).
+	char detail[SCREENS_DETAIL_ROWS * (4 * 64 + 1)];
+	uint32_t detail_entry;
+	// The info page's text, wrapped to its rows, how many rows that is, and the first shown.
+	char info_page[SCREENS_INFO_PAGE_BYTES];
+	uint32_t info_rows;
+	uint32_t info_first;
+	// The credit of the Scene loaded last, wrapped, and the time of its load. The time now, as the last update gave it.
+	char credit[SCREENS_CREDIT_BYTES];
+	double credit_began;
+	double now;
 	// Why the last load failed, in the browser until the highlight moves or another load starts; empty for none.
 	char failure[SCREENS_FAILURE_BYTES];
 	// Two slots for Scenes, so that the one being flown stays loaded while another loads: the Scene flown, if any, is

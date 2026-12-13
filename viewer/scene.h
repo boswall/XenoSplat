@@ -44,9 +44,24 @@ typedef struct {
 	uint32_t chunk_size;
 } Scene;
 
-// The Scene's title from its Scene info, as soon as the first bytes of a Scene file hold its header and Scene info:
-// false while they don't, or if it has no title. Doesn't check the rest of the file.
-bool scene_title(const uint8_t *data, uint32_t bytes, char *title, size_t title_bytes);
+// What the first bytes of a Scene file say, before the rest is read: its counts and its Scene info.
+typedef struct {
+	uint32_t splat_count;
+	uint32_t chunk_count;
+	const uint8_t *info;
+	uint32_t info_bytes;
+} SceneHead;
+
+// The most of a Scene file's first bytes scene_head needs.
+enum { SCENE_HEAD_BYTES = SCENE_HEADER_BYTES + SCENE_INFO_MAX_BYTES };
+
+// Reads a Scene file's header and Scene info from its first bytes: false while they don't hold both, or if they aren't
+// a Scene file's with Scene info as FORMAT.md lays it out. Doesn't check the rest of the file.
+bool scene_head(const uint8_t *data, uint32_t bytes, SceneHead *head);
+
+// The value of key in Scene info, its lines joined by newlines, into value, which holds bytes: false, with value
+// empty, if it has none. A value cut short to fit ends on a whole UTF-8 character.
+bool scene_info_value(const uint8_t *info, uint32_t info_bytes, const char *key, char *value, size_t bytes);
 
 // Checks a Scene file's magic, version, Scene info and sizes. False with the reason why for a file that doesn't match.
 bool scene_parse(const uint8_t *data, uint32_t bytes, Scene *scene, char reason[SCENE_REASON_BYTES]);

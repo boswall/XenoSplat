@@ -137,6 +137,33 @@ NTSTATUS files_read_reporting(
 	return STATUS_SUCCESS;
 }
 
+NTSTATUS files_read_start(const char *name, uint8_t *data, uint32_t max_bytes, uint32_t *bytes)
+{
+	*bytes = 0;
+	char path[PATH_BYTES];
+	game_path(name, path);
+	HANDLE file;
+	NTSTATUS status = open_path(path, FILE_NON_DIRECTORY_FILE, &file);
+	if (status == STATUS_OBJECT_NAME_NOT_FOUND)
+		return status;
+	if (!NT_SUCCESS(status)) {
+		xsdk_log_write("splat: NtCreateFile(%s) failed: 0x%08X", path, (unsigned)status);
+		return status;
+	}
+	const uint64_t offset = 0;
+	IO_STATUS_BLOCK io = { 0, 0 };
+	status = NtReadFile(file, 0, NULL, NULL, &io, data, max_bytes, &offset);
+	// A file shorter than max_bytes reads short, and an empty one ends at once.
+	if (status == STATUS_END_OF_FILE)
+		status = STATUS_SUCCESS;
+	if (NT_SUCCESS(status))
+		*bytes = (uint32_t)io.information;
+	else
+		xsdk_log_write("splat: NtReadFile(%s) failed: 0x%08X", path, (unsigned)status);
+	close_handle(file, path);
+	return status;
+}
+
 // Whether the name's last bytes are suffix, in any case: FATX keeps a name's case, and ".XSPLAT" is still a Scene file.
 static bool ends_with(const char *name, uint32_t length, const char *suffix)
 {

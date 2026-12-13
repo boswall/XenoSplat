@@ -140,6 +140,28 @@ bool frame_hash(uint32_t address, uint32_t *hash)
 	return true;
 }
 
+bool text_hash(uint32_t address, uint32_t top, uint32_t height, uint32_t argb, uint32_t *hash, uint32_t *count)
+{
+	XsdkTexture frame;
+	if (!open_frame(address, &frame))
+		return false;
+	uint32_t fnv = 2166136261u;
+	*count = 0;
+	for (uint32_t y = 0; y < height && top + y < FRAME_HEIGHT; y++) {
+		const uint32_t *const row = frame_row(&frame, top + y);
+		for (uint32_t x = 0; x < FRAME_WIDTH; x++) {
+			if (frame_rgb(row[x]) != (argb & 0xFFFFFF))
+				continue;
+			const uint32_t place = y << 16 | x;
+			for (uint32_t shift = 0; shift < 32; shift += 8)
+				fnv = (fnv ^ (place >> shift & 0xFF)) * 16777619u;
+			++*count;
+		}
+	}
+	*hash = fnv;
+	return true;
+}
+
 bool check_scaled_pixel(
 	const ExpectedPixels *pixels, uint32_t index, float scale, uint32_t address, const char *name)
 {

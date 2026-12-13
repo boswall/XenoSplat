@@ -59,7 +59,7 @@ def test_one_splat_scene_file_is_big_endian_at_the_format_specs_offsets(tmp_path
     assert splat[12:16] == bytes([255, 128, 64, 204])  # colour (1, 0.5, 0.25), opacity 0.8
 
 
-def test_every_test_scene_is_cc0_and_named_with_a_fixed_conversion_date(tmp_path):
+def test_every_test_scene_but_many_is_cc0_and_each_is_named_with_a_fixed_conversion_date(tmp_path):
     main(["testscenes", "-o", str(tmp_path)])
 
     for path in sorted(tmp_path.glob("*.xsplat")):
@@ -67,9 +67,31 @@ def test_every_test_scene_is_cc0_and_named_with_a_fixed_conversion_date(tmp_path
             continue
         info = read_scene_file(path).info
         assert info["title"] == f"Test scene {path.stem}"
-        assert info["licence"] == "CC0 1.0"
+        assert info.get("licence") == (None if path.stem == "many" else "CC0 1.0")
         assert info["converted"] == "2026-12-13"
         assert info["source_file"] == f"{path.stem}.ply"
+
+
+def test_many_is_written_with_no_licence(tmp_path):
+    main(["testscenes", "-o", str(tmp_path)])
+
+    assert "licence" not in read_scene_file(tmp_path / "many.xsplat").info
+    assert b"\nlicence: " not in (tmp_path / "many.xsplat").read_bytes()
+
+
+# xsdk's 10x20 font (xsdk src/text_font.h) has no CJK and no emoji.
+OUTSIDE_THE_FONT = ("\u6771", "\U0001F984")
+
+
+def test_overlap_has_a_long_attribution_with_characters_outside_the_font(tmp_path):
+    main(["testscenes", "-o", str(tmp_path)])
+
+    attribution = read_scene_file(tmp_path / "overlap.xsplat").info["attribution"]
+
+    # Longer than three rows of the Viewer's info page, 57 cells each, and over more than one line of its own.
+    assert len(attribution) > 3 * 57
+    assert "\n" in attribution
+    assert all(character in attribution for character in OUTSIDE_THE_FONT)
 
 
 def test_test_scenes_are_the_same_bytes_every_run(tmp_path):

@@ -39,6 +39,11 @@ and how and when it was converted. It travels inside the **Scene file**, so the 
 **Splats** it covers.
 _Avoid_: metadata, credits, attribution (alone)
 
+**Credit**:
+The line the **Viewer** shows in a corner for five seconds after each load, from the **Scene info**: "title · author ·
+licence", or the title alone when the **Scene info** gives no licence.
+_Avoid_: attribution, caption, banner
+
 **Start camera**:
 The viewpoint a **Scene file** opens at, chosen by the converter.
 _Avoid_: default view, spawn

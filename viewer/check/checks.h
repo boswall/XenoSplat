@@ -27,6 +27,11 @@ bool check_text_row(uint32_t address, uint32_t y, uint32_t background_argb, uint
 // The FNV-1a hash of every pixel of the frame the GPU has been asked to resolve to address, into hash: two frames
 // drawn alike hash alike. False, with the failure logged, if the frame can't be read.
 bool frame_hash(uint32_t address, uint32_t *hash);
+// The FNV-1a hash of where argb's colour lies in the rows from top, height of them, of the frame the GPU has been asked
+// to resolve to address: each such pixel's x and its row within the band, into hash, and how many there are into
+// count. Text drawn alike in that colour hashes alike over any background without it. False, with the failure
+// logged, if the frame can't be read.
+bool text_hash(uint32_t address, uint32_t top, uint32_t height, uint32_t argb, uint32_t *hash, uint32_t *count);
 // Checks the expected pixel at index, each channel scaled by scale, against the frame resolved to address, within the
 // file's tolerance and one more for rounding: one check named name. Returns whether it could look.
 bool check_scaled_pixel(

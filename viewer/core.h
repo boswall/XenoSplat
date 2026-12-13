@@ -75,6 +75,7 @@ typedef struct {
 	bool stuck;
 	char name[FILES_NAME_BYTES];
 	uint8_t *data;
+	uint32_t file_bytes;
 	Scene scene;
 	uint32_t splat_count;
 	// The Scene's background as the resolve clears to it, and free flight's speed at full stick, metres a second.

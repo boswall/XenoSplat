@@ -5,8 +5,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// Breaks text into lines of at most columns cells, at a space where there is one, joined by '\n' into lines, which
-// holds bytes. A cell is a byte: the text is ASCII.
+// Breaks UTF-8 text into lines of at most columns cells, a character a cell, at a space where there is one, joined by
+// '\n' into lines, which holds bytes. A newline in text ends a line there too. Never splits a character.
 void wrap(const char *text, uint32_t columns, char *lines, size_t bytes);
 
 #endif

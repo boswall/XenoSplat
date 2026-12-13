@@ -150,8 +150,9 @@ static void report_read(void *context, const uint8_t *data, uint32_t read, uint3
 	CoreProgress *const progress = context;
 	__atomic_store_n(&progress->file_bytes, total, __ATOMIC_RELEASE);
 	__atomic_store_n(&progress->bytes_read, read, __ATOMIC_RELEASE);
-	if (!__atomic_load_n(&progress->titled, __ATOMIC_ACQUIRE) &&
-		scene_title(data, read, progress->title, sizeof progress->title))
+	SceneHead head;
+	if (!__atomic_load_n(&progress->titled, __ATOMIC_ACQUIRE) && scene_head(data, read, &head) &&
+		scene_info_value(head.info, head.info_bytes, "title", progress->title, sizeof progress->title))
 		__atomic_store_n(&progress->titled, 1, __ATOMIC_RELEASE);
 }
 
@@ -220,6 +221,7 @@ bool core_read(CoreScene *scene, const char *name, CoreProgress *progress, CoreF
 		progress ? report_read : NULL, progress);
 	if (!NT_SUCCESS(status))
 		return load_failed(scene, status, files_read_failure(status), failure);
+	scene->file_bytes = bytes;
 	if (!count_memory(scene, bytes))
 		return memory_failed(scene, "the file, under the memory cap,", bytes, failure);
 	char reason[SCENE_REASON_BYTES];

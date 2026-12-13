@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "glyphs.h"
 #include "wrap.h"
 #include "xsdk/gpu.h"
 #include "xsdk/log.h"
@@ -33,6 +34,27 @@ static const double max_step = 0.1;
 static const char heading[] = "XenoSplat " XENOSPLAT_VERSION;
 // U+2588 FULL BLOCK, which the font has.
 static const char full_block[] = "\xE2\x96\x88";
+// U+00B7 MIDDLE DOT, between the credit's parts.
+static const char middle_dot[] = " \xC2\xB7 ";
+static const char no_licence[] = "No licence given";
+// The credit shows fully this long after a load, then fades out over the rest of SCREENS_CREDIT_SECONDS.
+static const double credit_full = 4.0;
+
+// The info page's fields, in the order it shows them, each its Scene info key and label.
+static const struct {
+	const char *key;
+	const char *label;
+} info_fields[] = {
+	{ "title", "Title" },
+	{ "author", "Author" },
+	{ "source", "Source" },
+	{ "licence", "Licence" },
+	{ "attribution", "Attribution" },
+	{ "changes", "Changes" },
+	{ "converted", "Converted" },
+	{ "converter", "Converter" },
+	{ "source_file", "Source file" },
+};
 
 // The pause menu's entries as it shows them, in ScreensMenuEntry's order.
 static const char *const menu_names[SCREENS_MENU_ENTRIES] = {
@@ -77,6 +99,168 @@ static const char *file_name(const char *path)
 	return slash ? slash + 1 : path;
 }
 
+// A count with a comma every three digits, as 321,576.
+static void with_commas(uint64_t number, char *text, size_t bytes)
+{
+	char digits[24];
+	const int length = snprintf(digits, sizeof digits, "%llu", (unsigned long long)number);
+	size_t at = 0;
+	for (int i = 0; i < length && at + 2 < bytes; i++) {
+		if (i > 0 && (length - i) % 3 == 0)
+			text[at++] = ',';
+		text[at++] = digits[i];
+	}
+	text[at] = '\0';
+}
+
+// Text as one row: the characters the font lacks as "?", newlines as spaces, and cut short with "..." past the row's
+// cells.
+static void fit_row(const char *text, char *row, size_t bytes)
+{
+	glyphs_fit(text, strlen(text), row, bytes);
+	size_t at = 0;
+	for (uint32_t cells = 0; row[at]; cells++) {
+		if (cells == COLUMNS - 3) {
+			// Cut here if what's left takes more than the three cells "..." would.
+			size_t rest = at;
+			uint32_t left = 0;
+			while (row[rest] && left <= 3) {
+				rest += glyphs_length(row + rest);
+				left++;
+			}
+			if (left > 3) {
+				snprintf(row + at, bytes - at, "...");
+				break;
+			}
+		}
+		if (row[at] == '\n')
+			row[at] = ' ';
+		at += glyphs_length(row + at);
+	}
+}
+
+// Reads the start of entry's Scene file, for the rows under the list: its title (its file's name if it has none), its
+// Splat count and its licence.
+static void read_detail(Screens *screens, uint32_t entry)
+{
+	screens->detail_entry = entry;
+	const char *const name = screens->list.names[entry];
+	char path[SCREENS_PATH_BYTES];
+	snprintf(path, sizeof path, "%s/%s", screens->folder, name);
+	static uint8_t start[SCENE_HEAD_BYTES];
+	uint32_t bytes = 0;
+	SceneHead head;
+	char title[4 * COLUMNS + 1] = "";
+	char rows[SCREENS_DETAIL_ROWS][4 * COLUMNS + 1];
+	if (!NT_SUCCESS(files_read_start(path, start, sizeof start, &bytes)) || !scene_head(start, bytes, &head)) {
+		fit_row(name, rows[0], sizeof rows[0]);
+		snprintf(rows[1], sizeof rows[1], "Not a Scene file XenoSplat can read");
+		rows[2][0] = '\0';
+	} else {
+		if (!scene_info_value(head.info, head.info_bytes, "title", title, sizeof title))
+			snprintf(title, sizeof title, "%s", name);
+#ifdef VIEWER_BREAK_TITLE
+		// Broken on purpose: the file's name where its title should be.
+		snprintf(title, sizeof title, "%s", name);
+#endif
+		fit_row(title, rows[0], sizeof rows[0]);
+		char count[24];
+		with_commas(head.splat_count, count, sizeof count);
+		snprintf(rows[1], sizeof rows[1], "%s Splat%s", count, head.splat_count == 1 ? "" : "s");
+		char licence[4 * COLUMNS + 1];
+		if (!scene_info_value(head.info, head.info_bytes, "licence", licence, sizeof licence))
+			snprintf(licence, sizeof licence, "%s", no_licence);
+		fit_row(licence, rows[2], sizeof rows[2]);
+	}
+	snprintf(screens->detail, sizeof screens->detail, "%s\n%s\n%s", rows[0], rows[1], rows[2]);
+}
+
+// Appends "label: value", wrapped to the page's cells, as the page's next rows.
+static void add_info_rows(Screens *screens, size_t *at, const char *label, const char *value)
+{
+	static char text[SCENE_INFO_MAX_BYTES + 64];
+	static char fitted[sizeof text];
+	static char lines[sizeof text + sizeof text / COLUMNS + 1];
+	snprintf(text, sizeof text, "%s: %s", label, value);
+	glyphs_fit(text, strlen(text), fitted, sizeof fitted);
+	wrap(fitted, COLUMNS, lines, sizeof lines);
+	char *const page = screens->info_page;
+	const size_t bytes = sizeof screens->info_page;
+	if (*at + strlen(lines) + 2 > bytes)
+		return;
+	*at += (size_t)snprintf(page + *at, bytes - *at, "%s%s", *at ? "\n" : "", lines);
+	screens->info_rows++;
+	for (const char *c = lines; *c; c++)
+		screens->info_rows += *c == '\n';
+}
+
+// The info page of the Scene flown: each Scene info field it has, "No licence given" for a licence it hasn't, then
+// the file's name and numbers.
+static void open_info(Screens *screens)
+{
+	const CoreScene *const scene = &screens->scenes[screens->flown];
+	screens->info_page[0] = '\0';
+	screens->info_rows = 0;
+	screens->info_first = 0;
+	size_t at = 0;
+	static char value[SCENE_INFO_MAX_BYTES + 1];
+	for (size_t f = 0; f < sizeof info_fields / sizeof info_fields[0]; f++) {
+		const bool given =
+			scene_info_value(scene->scene.info, scene->scene.info_bytes, info_fields[f].key, value, sizeof value);
+#ifdef VIEWER_BREAK_LICENCE
+		// Broken on purpose: a Scene with no licence shows no licence row.
+		if (!given)
+			continue;
+#else
+		if (!given && strcmp(info_fields[f].key, "licence") == 0)
+			snprintf(value, sizeof value, "%s", no_licence);
+		else if (!given)
+			continue;
+#endif
+		add_info_rows(screens, &at, info_fields[f].label, value);
+	}
+	add_info_rows(screens, &at, "File", file_name(scene->name));
+	char count[24];
+	with_commas(scene->scene.splat_count, count, sizeof count);
+	add_info_rows(screens, &at, "Splats", count);
+	with_commas(scene->scene.chunk_count, count, sizeof count);
+	add_info_rows(screens, &at, "Chunks", count);
+	with_commas(scene->file_bytes, count, sizeof count);
+	snprintf(value, sizeof value, "%s bytes", count);
+	add_info_rows(screens, &at, "Size", value);
+	screens->held_step = 0;
+	screens->screen = SCREEN_INFO;
+}
+
+// The credit of the Scene just loaded: "title · author · licence", its file's name for a title it hasn't, the title
+// alone for a licence it hasn't.
+static void make_credit(Screens *screens, const CoreScene *scene, double now)
+{
+	char title[CORE_TITLE_BYTES];
+	char author[CORE_TITLE_BYTES];
+	char licence[SCENE_REASON_BYTES];
+	const uint8_t *const info = scene->scene.info;
+	const uint32_t info_bytes = scene->scene.info_bytes;
+	if (!scene_info_value(info, info_bytes, "title", title, sizeof title))
+		snprintf(title, sizeof title, "%s", file_name(scene->name));
+	char credit[sizeof screens->credit];
+	snprintf(credit, sizeof credit, "%s", title);
+	if (scene_info_value(info, info_bytes, "licence", licence, sizeof licence)) {
+		size_t at = strlen(credit);
+		if (scene_info_value(info, info_bytes, "author", author, sizeof author))
+			at += (size_t)snprintf(credit + at, sizeof credit - at, "%s%s", middle_dot, author);
+		if (at < sizeof credit)
+			snprintf(credit + at, sizeof credit - at, "%s%s", middle_dot, licence);
+	}
+	for (char *c = credit; *c; c++)
+		if (*c == '\n')
+			*c = ' ';
+	char fitted[sizeof credit];
+	glyphs_fit(credit, strlen(credit), fitted, sizeof fitted);
+	wrap(fitted, COLUMNS, screens->credit, sizeof screens->credit);
+	screens->credit_began = now;
+}
+
 // Lists the Scenes folder again and highlights its first entry, as each entry to the browser does.
 static void enter_browser(Screens *screens)
 {
@@ -89,6 +273,7 @@ static void enter_browser(Screens *screens)
 	screens->first_shown = 0;
 	screens->held_step = 0;
 	screens->failure[0] = '\0';
+	screens->detail_entry = UINT32_MAX;
 	screens->screen = SCREEN_BROWSER;
 }
 
@@ -201,6 +386,7 @@ static void finish_load(Screens *screens, const ScreensInput *input, ScreensEven
 	screens->flown = !screens->flown;
 	core_start_camera(scene, &screens->start);
 	flight_begin(&screens->flight, &screens->start, scene->speed);
+	make_credit(screens, scene, input->seconds);
 	screens->screen = SCREEN_FLYING;
 	events->loaded = true;
 	events->load_seconds = input->seconds - screens->load_began;
@@ -308,7 +494,7 @@ static ScreensEvents update_menu(Screens *screens, const INPUT_GAMEPAD *pad, uin
 			break;
 		case SCREENS_MENU_INFO:
 #ifndef VIEWER_BREAK_INFO
-			screens->screen = SCREEN_INFO;
+			open_info(screens);
 #endif
 			break;
 		case SCREENS_MENU_OPEN:
@@ -345,6 +531,20 @@ static ScreensEvents update_menu(Screens *screens, const INPUT_GAMEPAD *pad, uin
 	return events;
 }
 
+// The info page: B back to the menu; up and down scroll a row, the shoulder buttons a page, within its rows.
+static void update_info(Screens *screens, const INPUT_GAMEPAD *pad, uint16_t pressed, double now)
+{
+	if (pressed & INPUT_GAMEPAD_B) {
+		screens->screen = SCREEN_MENU;
+		return;
+	}
+	const int32_t step = repeat_step(screens, step_held(pad), now);
+	const int32_t last = screens->info_rows > SCREENS_PAGE_ROWS ? (int32_t)(screens->info_rows - SCREENS_PAGE_ROWS) : 0;
+	int32_t first = (int32_t)screens->info_first + step;
+	first = first < 0 ? 0 : first > last ? last : first;
+	screens->info_first = (uint32_t)first;
+}
+
 ScreensEvents screens_update(Screens *screens, const ScreensInput *input)
 {
 	if (!screens->started) {
@@ -375,10 +575,17 @@ ScreensEvents screens_update(Screens *screens, const ScreensInput *input)
 		events = update_menu(screens, &input->pad, pressed, input->seconds);
 		break;
 	case SCREEN_INFO:
-		if (pressed & INPUT_GAMEPAD_B)
-			screens->screen = SCREEN_MENU;
+		update_info(screens, &input->pad, pressed, input->seconds);
 		break;
 	}
+	screens->now = input->seconds;
+#ifdef VIEWER_BREAK_DETAIL
+	// Broken on purpose: the rows under the list describe the first entry highlighted, whatever is highlighted after.
+	if (screens->screen == SCREEN_BROWSER && screens->list.count && screens->detail_entry == UINT32_MAX)
+#else
+	if (screens->screen == SCREEN_BROWSER && screens->list.count && screens->detail_entry != screens->highlighted)
+#endif
+		read_detail(screens, screens->highlighted);
 	if (screens->screen == SCREEN_FLYING) {
 		flight_camera(&screens->flight, &screens->camera);
 		// Pitch stops short of straight up and down, so the camera can always be drawn from; if it couldn't, the last
@@ -466,6 +673,8 @@ static void draw_browser(const Screens *screens)
 	}
 	for (uint32_t row = 0; row < LIST_ROWS && screens->first_shown + row < screens->list.count; row++)
 		draw_entry(screens, screens->first_shown + row, SCREENS_LIST_TOP + (int32_t)row * SCREENS_ROW);
+	if (!screens->failure[0] && screens->detail_entry != UINT32_MAX)
+		xsdk_text_draw(SCREENS_SAFE_LEFT, SCREENS_DETAIL_TOP, SCREENS_SCALE, SCREENS_TEXT_ARGB, screens->detail);
 	if (screens->failure[0]) {
 #ifdef VIEWER_BREAK_FAILURE
 		// Broken on purpose: why the load failed, in the background's colour, which the check should see as no text.
@@ -487,13 +696,10 @@ static void draw_loading(const Screens *screens)
 	char title[SCREENS_PATH_BYTES];
 	if (!core_progress_title(&screens->load.progress, title, sizeof title))
 		snprintf(title, sizeof title, "%s", file_name(screens->load_path));
-	static const char loading_words[] = "Loading ";
-	const size_t room = COLUMNS - (sizeof loading_words - 1);
-	char row[COLUMNS + 1];
-	if (strlen(title) <= room)
-		snprintf(row, sizeof row, "%s%s", loading_words, title);
-	else
-		snprintf(row, sizeof row, "%s%.*s...", loading_words, (int)(room - 3), title);
+	char text[sizeof title + 16];
+	snprintf(text, sizeof text, "Loading %s", title);
+	char row[4 * COLUMNS + 1];
+	fit_row(text, row, sizeof row);
 #ifdef VIEWER_BREAK_LOADING
 	// Broken on purpose: the loading screen's words in the background's colour, which the check should see as none.
 	xsdk_text_draw(SCREENS_SAFE_LEFT, SCREENS_LIST_TOP, SCREENS_SCALE, SCREENS_BACKGROUND_ARGB, row);
@@ -526,6 +732,53 @@ static void draw_menu_entry(const char *name, bool highlighted, int32_t y)
 	xsdk_text_draw(SCREENS_SAFE_LEFT, y, SCREENS_SCALE, highlighted ? SCREENS_HIGHLIGHT_ARGB : SCREENS_TEXT_ARGB, row);
 }
 
+// The info page's rows from the first shown, as many as fit.
+static void draw_info(const Screens *screens)
+{
+	xsdk_text_draw(SCREENS_SAFE_LEFT, HEADING_TOP, SCREENS_SCALE, SCREENS_TEXT_ARGB, "Scene info");
+	const char *start = screens->info_page;
+	for (uint32_t row = 0; row < screens->info_first && start; row++) {
+		start = strchr(start, '\n');
+		if (start)
+			start++;
+	}
+	if (start) {
+		static char shown[SCREENS_INFO_PAGE_BYTES];
+		snprintf(shown, sizeof shown, "%s", start);
+		char *end = shown;
+		for (uint32_t row = 0; row < SCREENS_PAGE_ROWS && end; row++)
+			end = strchr(end + (row > 0), '\n');
+		if (end)
+			*end = '\0';
+		xsdk_text_draw(SCREENS_SAFE_LEFT, SCREENS_LIST_TOP, SCREENS_SCALE, SCREENS_TEXT_ARGB, shown);
+	}
+	xsdk_text_draw(SCREENS_SAFE_LEFT, HINT_TOP, SCREENS_SCALE, SCREENS_HINT_ARGB,
+		screens->info_rows > SCREENS_PAGE_ROWS ? "B back   Up and down scroll" : "B back");
+}
+
+// The credit, in the bottom left corner for SCREENS_CREDIT_SECONDS after a load, fading over the last of them.
+static void draw_credit(const Screens *screens)
+{
+	const double shown = screens->now - screens->credit_began;
+#ifdef VIEWER_BREAK_CREDIT
+	// Broken on purpose: the credit shows only once its time is up.
+	const double since = shown - SCREENS_CREDIT_SECONDS;
+#else
+	const double since = shown;
+#endif
+	if (!screens->credit[0] || since < 0.0 || since >= SCREENS_CREDIT_SECONDS)
+		return;
+	const double fade =
+		since < credit_full ? 1.0 : (SCREENS_CREDIT_SECONDS - since) / (SCREENS_CREDIT_SECONDS - credit_full);
+	const uint32_t alpha = (uint32_t)(fade * 255.0 + 0.5);
+	uint32_t rows = 1;
+	for (const char *c = screens->credit; *c; c++)
+		rows += *c == '\n';
+	rows = rows < SCREENS_CREDIT_ROWS ? rows : SCREENS_CREDIT_ROWS;
+	draw_wrapped(SCREENS_SAFE_BOTTOM - (int32_t)rows * SCREENS_ROW, rows,
+		alpha << 24 | (SCREENS_TEXT_ARGB & 0xFFFFFF), screens->credit);
+}
+
 // The pause menu or the info page, over the flight's last frame dimmed. The menu's first frame keeps the flight's
 // frame, drawn once more from the same camera, before drawing over it.
 static void draw_paused(Screens *screens, bool exact)
@@ -545,12 +798,7 @@ static void draw_paused(Screens *screens, bool exact)
 		xsdk_text_draw(SCREENS_SAFE_LEFT, HINT_TOP, SCREENS_SCALE, SCREENS_HINT_ARGB, "A choose   B resume");
 		return;
 	}
-	// Until the Scene info reaches the Viewer (ticket 06), the info page names the file alone.
-	xsdk_text_draw(SCREENS_SAFE_LEFT, HEADING_TOP, SCREENS_SCALE, SCREENS_TEXT_ARGB, "Scene info");
-	char text[MESSAGE_BYTES];
-	snprintf(text, sizeof text, "%s. Its Scene info isn't shown in this version.", flown_slot(screens)->name);
-	draw_wrapped(SCREENS_LIST_TOP, LIST_ROWS, SCREENS_TEXT_ARGB, text);
-	xsdk_text_draw(SCREENS_SAFE_LEFT, HINT_TOP, SCREENS_SCALE, SCREENS_HINT_ARGB, "B back");
+	draw_info(screens);
 }
 
 void screens_draw(Screens *screens, bool exact)
@@ -580,6 +828,7 @@ void screens_draw(Screens *screens, bool exact)
 	}
 	SortTaken taken;
 	core_draw(screens->core, flown_slot(screens), &screens->camera, screens->constants, exact, &taken);
+	draw_credit(screens);
 }
 
 uint32_t screens_background(const Screens *screens)
