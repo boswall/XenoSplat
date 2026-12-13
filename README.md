@@ -14,7 +14,8 @@ scenes (`.scratch/splat-viewer/issues/`).
   chunked and written big-endian, so the console reads them without swapping bytes. It also writes the test scenes
   and their reference renders, which the viewer's checks compare against. The format is described in
   `converter/FORMAT.md`.
-- **`viewer/`** (C17) is the console title. The vertex shader projects each splat to a screen-space ellipse, and the
+- **`viewer/`** (C17) is the console title's drawing core, and the Check title built from it (`viewer/check/`), which
+  holds the checks and the Benchmark. The vertex shader projects each splat to a screen-space ellipse, and the
   pixel shader draws it as an alpha-blended Gaussian. The CPU's job is to sort
   (`docs/adr/0002-gpu-projects-cpu-sorts.md`). Splats carry a base colour only, with no spherical harmonics
   (`docs/adr/0001-base-colour-only.md`).
@@ -30,7 +31,7 @@ The viewer needs xsdk's toolchain and expects an xsdk checkout at `../xsdk`, nex
 cd viewer
 cmake -S . -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE=$(realpath ../../xsdk)/cmake/xsdk.cmake \
   -DXSDK_TOOLCHAIN=$HOME/xsdk-gcc -DCMAKE_BUILD_TYPE=RelWithDebInfo
-cmake --build build        # viewer/build/splat_experiment.xex
+cmake --build build        # viewer/build/splat_check.xex, the Check title
 ```
 
 The converter needs Python 3.11 or newer and numpy:
@@ -49,7 +50,7 @@ Copy the `.xex` to the console's hard disk, with an `.xsplat` beside it (or a `s
 launch it from the dashboard's file browser and press Back to quit. If the Scene file has a `.pixels` file beside it,
 the viewer draws from that file's camera and checks the frame against it.
 
-The title writes its results to `splat_experiment.log` beside the `.xex`, and can also stream them to a PC over UDP.
+The title writes its results to `splat_check.log` beside the `.xex`, and can also stream them to a PC over UDP.
 `docs/console-runs.md` covers the full loop: uploading over FTP, streaming the log, and reading the results.
 
 Run from the hard disk, not a USB stick. On FAT32, writing the log is slow enough to spoil any timing.

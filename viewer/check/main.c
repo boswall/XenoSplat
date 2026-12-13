@@ -1,14 +1,15 @@
-// splat: the Gaussian splat viewer. It loads the Scene named by scene.txt, or else the only .xsplat beside it, and
-// draws its Splats as instanced quads, blended back to front with premultiplied alpha over the Scene's background. With
-// an expected-pixels file beside the Scene file (the Scene file's name with .pixels for .xsplat) it draws from that
-// file's camera and checks its pixels. Otherwise, with bench.txt beside it, it runs a Benchmark: a fixed orbit from
+// splat_check: the Check title, built from the drawing core (core.h) that draws Scenes for the Viewer. It loads the
+// Scene named by scene.txt, or else the only .xsplat beside it, and draws its Splats as instanced quads, blended back to
+// front with premultiplied alpha over the Scene's background. With an expected-pixels file beside the Scene file (the
+// Scene file's name with .pixels for .xsplat) it draws from that file's camera and checks its pixels, then tears the
+// Scene down, loads it again and checks the same pixels. Otherwise, with bench.txt beside it, it runs a Benchmark: a fixed orbit from
 // the Start camera, timed, ending in one bench: line (bench.h); and without, the pad flies the camera from the Start
 // camera. It runs until Back, or until the title is left through the Guide's Xbox Home.
 //
 // A Scene that can't be found, read or drawn logs one FAIL line with the reason and status, and shows a plain error
 // screen saying so until Back; the title checks that screen's pixels as it checks a Scene's.
 //
-// A worker thread sorts the Splats back to front into one of two instance buffers whenever the camera turns, and the
+// Worker threads sort the Splats back to front into one of two instance buffers whenever the camera turns, and the
 // drawing thread draws from the latest one done (sort.h).
 
 #include <math.h>
@@ -21,18 +22,17 @@
 #include "bench.h"
 #include "build_info.h"
 #include "camera.h"
+#include "core.h"
 #include "files.h"
 #include "flight.h"
 #include "perf.h"
 #include "pixels.h"
 #include "scene.h"
 #include "sort.h"
-#include "splat_experiment_shaders.h"
 #include "xsdk/gpu.h"
 #include "xsdk/kernel.h"
 #include "xsdk/log.h"
 #include "xsdk/present.h"
-#include "xsdk/shader.h"
 #include "xsdk/splash.h"
 #include "xsdk/text.h"
 #include "xsdk/texture.h"
@@ -44,18 +44,8 @@ enum {
 	// The Guide's first opening held a frame up 2.7 s (xsdk docs/HARDWARE.md, "The Guide, milestone 37").
 	BEGIN_TIMEOUT_MS = 5000,
 	FENCE_TIMEOUT_MS = 1000,
-	FRAME_WIDTH = 1280,
-	FRAME_HEIGHT = 720,
-	// A quad of two triangles over four corners, each -1 or 1 along the Splat's major and minor axes, at the vertex's
-	// rate; drawn from repeated indices, so that the GPU shades each corner once, not once a triangle.
-	CORNERS = 4,
-	QUAD_INDICES = 6,
-	CORNER_BYTES = 8,
-	CORNERS_BYTES = CORNERS * CORNER_BYTES,
-	// The two instance buffers follow the corners in the same block of GPU memory, each starting on 256 bytes: a stream
-	// starts on 4 bytes, and the sort's vector stores need 16.
-	RECORDS_OFFSET = 256,
-	BUFFER_ALIGN = 256,
+	FRAME_WIDTH = CORE_FRAME_WIDTH,
+	FRAME_HEIGHT = CORE_FRAME_HEIGHT,
 	SCENE_TXT_BYTES = 1024,
 	BENCH_TXT_BYTES = 1024,
 	// The display's refresh, frames a second: a Benchmark keeps room for this many frames a second of its orbit, and
@@ -63,7 +53,7 @@ enum {
 	REFRESH_HZ = 60,
 	MAX_TOLERANCE = 255,
 	// A load failure as its FAIL line names it: what failed, the reason and the status.
-	ERROR_BYTES = FILES_NAME_BYTES + SCENE_REASON_BYTES + 64,
+	ERROR_BYTES = CORE_ERROR_BYTES,
 	// The error screen: a plain background, a heading, the failure, and how to leave. Its text starts at ERROR_LEFT
 	// and the failure's lines wrap within ERROR_COLUMNS cells at scale 1.
 	ERROR_BACKGROUND_ARGB = 0xFF301010,
@@ -81,23 +71,13 @@ enum {
 	LABEL_ARGB = 0xFF909090,
 	LABEL_FIRST_FRAME = 2,
 	LABEL_BYTES = 96,
+	// A check run tears its Scene down and loads it again before this frame, and checks it.
+	RELOAD_FRAME = 2,
 };
-
-// The status of a file the title read but can't use, as its contents don't match their format: NT's
-// file_corrupt_status (Wine, include/ntstatus.h), which xsdk's kernel.h doesn't name.
-static const NTSTATUS file_corrupt_status = (NTSTATUS)0xC0000102;
 
 static const char error_heading[] = "The Scene can't be shown";
 static const char error_back[] = "Press Back to quit.";
 
-// Free flight's field of view, degrees vertical, as the Reference renderer's (converter/FORMAT.md). Its near and far
-// planes and its speed come from the Scene's size (scene_reach).
-static const float fov_y = 60.0f;
-// Near is this share of the Scene's reach and far this many times it; at full stick the flight crosses the reach in
-// this many seconds.
-static const float near_share = 1e-2f;
-static const float far_multiple = 4.0f;
-static const float crossing_seconds = 8.0f;
 // A frame's time step is capped, so that a stall doesn't throw the camera far.
 static const float max_step_s = 0.1f;
 // The camera's right axis may lean this far from level before it counts as a roll (float rounding is far below it).
@@ -107,41 +87,11 @@ static const float max_level_error = 1e-5f;
 static const float orbit_turn_error = 1e-3f;
 static const float orbit_end_error = 1e-3f;
 
-// The vertex shader's inputs (splat.vert). Each element goes to the input whose location has its usage: 0 POSITION,
-// 1 COLOR, 2 TEXCOORD, 3 TEXCOORD1, 4 TEXCOORD2 (xenos-toolchain/docs/xsc.md, "Interface conventions"). The corner is
-// at the vertex's rate, in stream 0; the Draw record at the instance's, in stream 1.
-static const XsdkVertexElement layout[] = {
-	{ .usage = XSDK_USAGE_POSITION, .format = XSDK_VERTEX_FLOAT2, .stream = 0 },
-	{ .usage = XSDK_USAGE_COLOR,
-		.format = XSDK_VERTEX_UBYTE4N,
-		.stream = 1,
-		.offset_bytes = DRAW_COLOUR_OFFSET,
-		.per_instance = true },
-	{ .usage = XSDK_USAGE_TEXCOORD,
-		.format = XSDK_VERTEX_FLOAT3,
-		.stream = 1,
-		.offset_bytes = DRAW_POSITION_OFFSET,
-		.per_instance = true },
-	{ .usage = XSDK_USAGE_TEXCOORD,
-		.usage_index = 1,
-		.format = XSDK_VERTEX_HALF4,
-		.stream = 1,
-		.offset_bytes = DRAW_SCALE_OFFSET,
-		.per_instance = true },
-	{ .usage = XSDK_USAGE_TEXCOORD,
-		.usage_index = 2,
-		.format = XSDK_VERTEX_SHORT4N,
-		.stream = 1,
-		.offset_bytes = DRAW_ROTATION_OFFSET,
-		.per_instance = true },
-};
-static const uint32_t strides[] = { CORNER_BYTES, DRAW_RECORD_BYTES };
-
 // What this launch draws: the Scene, the camera, and the pixels to check if this is a check launch.
 typedef struct {
 	char name[FILES_NAME_BYTES];
-	uint8_t *scene_data;
-	Scene scene;
+	// The Scene, which core_load fills.
+	CoreScene *scene;
 	uint8_t *pixels_data;
 	ExpectedPixels expected;
 	bool checking;
@@ -149,20 +99,6 @@ typedef struct {
 	uint32_t bench_seconds;
 	// The camera the launch opens at: the Start camera, or a check run's.
 	Camera camera;
-	// Free flight's speed at full stick, metres a second.
-	float speed;
-	uint32_t background_argb;
-	// The Draw records in the Scene file's order, 16-byte aligned, for the sort to copy from.
-	uint32_t *records;
-	// The corners, then the two instance buffers the sort fills, in one block of GPU memory.
-	volatile uint32_t *memory;
-	volatile uint32_t *buffers[SORT_BUFFERS];
-	// The quad's indices, repeated for as many Splats as one draw packet takes (xsdk gpu.h).
-	volatile uint32_t *indices;
-	XsdkRepeatedIndices quad_indices;
-	uint32_t splat_count;
-	// The Chunks' boxes, which the drawing thread culls each frame.
-	ChunkBox *boxes;
 	// Why the Scene can't be drawn, for the error screen; empty while it can.
 	char error[ERROR_BYTES];
 } Launch;
@@ -184,14 +120,17 @@ static bool load_failed(Launch *launch, const char *what, const char *reason, NT
 	return false;
 }
 
-// Why files_read returned status, in words; the call that failed has logged its own line.
-static const char *read_failure(NTSTATUS status)
+// Loads the Scene file named launch->name through the core, as a check that passes or fails.
+static bool load_scene(Launch *launch)
 {
-	if (status == STATUS_OBJECT_NAME_NOT_FOUND)
-		return "it isn't there";
-	if (status == STATUS_INSUFFICIENT_RESOURCES)
-		return "it's larger than the title takes";
-	return "it can't be read";
+	if (!core_load(launch->scene, launch->name, launch->error)) {
+		check(launch->error, false);
+		return false;
+	}
+	char what[FILES_NAME_BYTES + 16];
+	snprintf(what, sizeof what, "%s loaded", launch->name);
+	check(what, true);
+	return true;
 }
 
 // The Scene file's name: scene.txt's first line, or else the only .xsplat beside the title.
@@ -224,7 +163,7 @@ static bool find_scene(Launch *launch)
 		return true;
 	}
 	if (status != STATUS_OBJECT_NAME_NOT_FOUND)
-		return load_failed(launch, "scene.txt read", read_failure(status), status);
+		return load_failed(launch, "scene.txt read", files_read_failure(status), status);
 	status = files_find_only(".xsplat", launch->name);
 	if (NT_SUCCESS(status)) {
 		xsdk_log_write("splat: no scene.txt; %s is the only .xsplat", launch->name);
@@ -234,25 +173,6 @@ static bool find_scene(Launch *launch)
 		: status == STATUS_OBJECT_NAME_COLLISION ? "no scene.txt, and more than one .xsplat beside the title"
 							 : "the title's folder can't be listed";
 	return load_failed(launch, "a Scene file was found", reason, status);
-}
-
-static bool load_scene(Launch *launch)
-{
-	if (!find_scene(launch))
-		return false;
-	char what[FILES_NAME_BYTES + 16];
-	snprintf(what, sizeof what, "%s loaded", launch->name);
-	uint32_t bytes;
-	const NTSTATUS status = files_read(launch->name, SCENE_MAX_BYTES, &launch->scene_data, &bytes);
-	if (!NT_SUCCESS(status))
-		return load_failed(launch, what, read_failure(status), status);
-	char reason[SCENE_REASON_BYTES];
-	if (!scene_parse(launch->scene_data, bytes, &launch->scene, reason))
-		return load_failed(launch, what, reason, file_corrupt_status);
-	xsdk_log_write("splat: %s: %u Splats in %u Chunks", launch->name, (unsigned)launch->scene.splat_count,
-		(unsigned)launch->scene.chunk_count);
-	check(what, true);
-	return true;
 }
 
 // The expected-pixels file beside the Scene file makes this a check run, drawn from its camera.
@@ -273,24 +193,24 @@ static bool load_expected_pixels(Launch *launch)
 		return true;
 	}
 	if (!NT_SUCCESS(status))
-		return load_failed(launch, what, read_failure(status), status);
+		return load_failed(launch, what, files_read_failure(status), status);
 	char reason[PIXELS_REASON_BYTES];
 	if (!pixels_parse(launch->pixels_data, bytes, &launch->expected, reason))
-		return load_failed(launch, what, reason, file_corrupt_status);
+		return load_failed(launch, what, reason, CORE_FILE_CORRUPT);
 	const ExpectedPixels *const expected = &launch->expected;
 	const Camera *const camera = &expected->camera;
 	if (camera->width != FRAME_WIDTH || camera->height != FRAME_HEIGHT || expected->tolerance > MAX_TOLERANCE) {
 		snprintf(reason, sizeof reason, "a %ux%u frame within %u, where the title draws %ux%u",
 			(unsigned)camera->width, (unsigned)camera->height, (unsigned)expected->tolerance, (unsigned)FRAME_WIDTH,
 			(unsigned)FRAME_HEIGHT);
-		return load_failed(launch, what, reason, file_corrupt_status);
+		return load_failed(launch, what, reason, CORE_FILE_CORRUPT);
 	}
 	for (uint32_t i = 0; i < expected->pixel_count; i++) {
 		const ExpectedPixel pixel = pixels_at(expected, i);
 		if (pixel.x >= FRAME_WIDTH || pixel.y >= FRAME_HEIGHT) {
 			snprintf(reason, sizeof reason, "pixel %u at (%u, %u) is outside the frame", (unsigned)i,
 				(unsigned)pixel.x, (unsigned)pixel.y);
-			return load_failed(launch, what, reason, file_corrupt_status);
+			return load_failed(launch, what, reason, CORE_FILE_CORRUPT);
 		}
 	}
 	xsdk_log_write("splat: %s: %u pixels from (%.3f, %.3f, %.3f) towards (%.3f, %.3f, %.3f)", pixels_name,
@@ -318,99 +238,33 @@ static bool load_bench(Launch *launch)
 		return true;
 	}
 	if (!NT_SUCCESS(status))
-		return load_failed(launch, "bench.txt read", read_failure(status), status);
+		return load_failed(launch, "bench.txt read", files_read_failure(status), status);
 	char reason[BENCH_REASON_BYTES];
 	const bool parsed = bench_parse(text, bytes, &launch->bench_seconds, reason);
 	free(text);
 	if (!parsed)
-		return load_failed(launch, "bench.txt gives the Benchmark's seconds", reason, file_corrupt_status);
+		return load_failed(launch, "bench.txt gives the Benchmark's seconds", reason, CORE_FILE_CORRUPT);
 	xsdk_log_write("splat: a Benchmark: %u s round the Start camera's target, in to %.0f%% of its distance and out",
 		(unsigned)launch->bench_seconds, (double)(BENCH_CLOSEST_SHARE * 100.0f));
 	return true;
 }
 
-// The Draw records into CPU memory, in the Scene file's order, and the corners into GPU memory, which takes volatile
-// 32-bit stores (xsdk docs/PITFALLS.md), with room after them for the two instance buffers; then the sort's worker.
-static bool upload(Launch *launch, Sorter *sorter)
-{
-	const uint32_t splat_count = launch->scene.splat_count;
-	// At least one record, so that an empty Scene's records aren't NULL; aligned_alloc takes a multiple of 16 bytes.
-	const uint32_t records_bytes = (splat_count ? splat_count : 1) * DRAW_RECORD_BYTES;
-	launch->records = aligned_alloc(16, records_bytes);
-	if (!launch->records) {
-		char reason[64];
-		snprintf(reason, sizeof reason, "aligned_alloc of %u bytes failed", (unsigned)records_bytes);
-		return load_failed(launch, "the Draw records made", reason, STATUS_NO_MEMORY);
-	}
-	for (uint32_t s = 0; s < splat_count; s++)
-		scene_draw_record(&launch->scene, s, launch->records + s * DRAW_RECORD_WORDS);
-	const uint32_t buffer_bytes = (records_bytes + BUFFER_ALIGN - 1) / BUFFER_ALIGN * BUFFER_ALIGN;
-	const uint32_t bytes = RECORDS_OFFSET + SORT_BUFFERS * buffer_bytes;
-	launch->memory = xsdk_gpu_alloc(bytes);
-	if (!launch->memory) {
-		char reason[64];
-		snprintf(reason, sizeof reason, "xsdk_gpu_alloc of %u bytes failed", (unsigned)bytes);
-		return load_failed(launch, "the instance buffers made", reason, STATUS_NO_MEMORY);
-	}
-	static const float corners[CORNERS][2] = { { -1, -1 }, { 1, -1 }, { 1, 1 }, { -1, 1 } };
-	uint32_t words[CORNERS_BYTES / 4];
-	memcpy(words, corners, sizeof corners);
-	for (uint32_t i = 0; i < CORNERS_BYTES / 4; i++)
-		launch->memory[i] = words[i];
-	xsdk_gpu_invalidate(xsdk_gpu_address(launch->memory), CORNERS_BYTES);
-	static const uint32_t quad[QUAD_INDICES] = { 0, 1, 2, 0, 2, 3 };
-	const uint32_t index_bytes = xsdk_gpu_repeated_index_bytes(quad, QUAD_INDICES, 0);
-	launch->indices = xsdk_gpu_alloc(index_bytes);
-	if (!launch->indices) {
-		char reason[64];
-		snprintf(reason, sizeof reason, "xsdk_gpu_alloc of %u bytes failed", (unsigned)index_bytes);
-		return load_failed(launch, "the quads' indices made", reason, STATUS_NO_MEMORY);
-	}
-	xsdk_gpu_repeat_indices(&launch->quad_indices, launch->indices, quad, QUAD_INDICES, 0);
-	xsdk_gpu_invalidate(xsdk_gpu_address(launch->indices), index_bytes);
-	for (uint32_t b = 0; b < SORT_BUFFERS; b++)
-		launch->buffers[b] = launch->memory + (RECORDS_OFFSET + b * buffer_bytes) / 4;
-	launch->splat_count = splat_count;
-	const uint32_t chunk_count = launch->scene.chunk_count;
-	launch->boxes = malloc((chunk_count ? chunk_count : 1) * sizeof *launch->boxes);
-	if (!launch->boxes) {
-		char reason[64];
-		snprintf(reason, sizeof reason, "malloc of boxes for %u Chunks failed", (unsigned)chunk_count);
-		return load_failed(launch, "the Chunks' boxes made", reason, STATUS_NO_MEMORY);
-	}
-	for (uint32_t c = 0; c < chunk_count; c++)
-		scene_chunk_box(&launch->scene, c, launch->boxes[c].min, launch->boxes[c].max);
-	const NTSTATUS status = sorter_open(sorter, launch->records, splat_count, launch->boxes, chunk_count,
-		launch->scene.chunk_size, launch->buffers);
-	if (!NT_SUCCESS(status))
-		return load_failed(launch, "the sort started", "its worker or scratch couldn't be had", status);
-	return true;
-}
-
 // Loads what this launch draws. False, with the failure logged as a FAIL, if it can't draw the Scene.
-static bool prepare(Launch *launch, Sorter *sorter)
+static bool prepare(Launch *launch)
 {
-	if (!load_scene(launch) || !load_expected_pixels(launch) || !load_bench(launch))
+	if (!find_scene(launch) || !load_scene(launch) || !load_expected_pixels(launch) || !load_bench(launch))
 		return false;
-	const Scene *const scene = &launch->scene;
-	launch->background_argb =
-		0xFF000000u | (uint32_t)scene->background[0] << 16 | (uint32_t)scene->background[1] << 8 | scene->background[2];
-	const float reach = scene_reach(scene);
-	launch->speed = reach / crossing_seconds;
 	if (!launch->checking) {
-		launch->camera = (Camera){ .fov_y = fov_y, .near = reach * near_share, .far = reach * far_multiple,
-			.width = FRAME_WIDTH, .height = FRAME_HEIGHT };
-		memcpy(launch->camera.eye, scene->start_position, sizeof launch->camera.eye);
-		memcpy(launch->camera.target, scene->start_target, sizeof launch->camera.target);
+		core_start_camera(launch->scene, &launch->camera);
 		xsdk_log_write("splat: %s from the Start camera: planes %.4f to %.1f m, %.2f m/s",
 			launch->bench_seconds ? "a Benchmark" : "free flight", (double)launch->camera.near,
-			(double)launch->camera.far, (double)launch->speed);
+			(double)launch->camera.far, (double)launch->scene->speed);
 	}
 	float constants[CAMERA_CONSTANT_GROUPS * 4];
 	if (!camera_constants(&launch->camera, constants))
 		return load_failed(launch, "the camera can be drawn from", "it looks straight up or down, or at its own eye",
 			STATUS_INVALID_PARAMETER);
-	return upload(launch, sorter);
+	return true;
 }
 
 // The failure as the error screen shows it: broken into lines of at most columns cells, at a space where there is one.
@@ -453,28 +307,6 @@ static void draw_error_screen(const char *lines, bool text)
 		xsdk_text_draw(ERROR_LEFT, ERROR_DETAIL_TOP, 1, ERROR_TEXT_ARGB, lines);
 		xsdk_text_draw(ERROR_LEFT, ERROR_BACK_TOP, ERROR_BACK_SCALE, ERROR_TEXT_ARGB, error_back);
 	}
-}
-
-// Draws the splats Splats in the instance buffer the sort last filled, then fences the draw. Returns the fence, which
-// tells the sort when the GPU has finished reading that buffer; 0 if nothing was drawn.
-static uint32_t draw(const Launch *launch, int32_t buffer, uint32_t splats, const float *constants,
-	const XsdkShader *vertex, const XsdkShader *pixel, const XsdkBlendState *blend)
-{
-	// The target and the resolve both undo blending and the shaders, so they are set again each frame.
-	xsdk_gpu_set_target(FRAME_WIDTH, FRAME_HEIGHT);
-	if (splats && buffer >= 0) {
-		xsdk_gpu_set_shaders(vertex, pixel);
-		xsdk_built_shader_set_literals(&splat_vert);
-		xsdk_built_shader_set_literals(&splat_frag);
-		xsdk_gpu_set_vertex_constants(SPLAT_VERT_PUSH, constants, SPLAT_VERT_PUSH_REGISTERS);
-		xsdk_gpu_set_blend(blend);
-		xsdk_gpu_set_vertices(0, xsdk_gpu_address(launch->memory), CORNERS_BYTES);
-		xsdk_gpu_set_vertices(
-			1, xsdk_gpu_address(launch->buffers[buffer]), splats * DRAW_RECORD_BYTES);
-		xsdk_gpu_draw_indexed_instanced(XSDK_PRIMITIVE_TRIANGLE_LIST, &launch->quad_indices, 0, splats);
-		return xsdk_gpu_fence();
-	}
-	return 0;
 }
 
 // Seconds since the last call, at most max_step_s; 0 the first time, or if the clock can't be read.
@@ -528,18 +360,37 @@ static void check_orbit(const Orbit *orbit, const Camera *start, float most_lean
 	check("the camera never rolled", most_lean <= max_level_error);
 }
 
+// Adds what a teardown's sorts did to the run's.
+static void add_sorts(SortCounts *sorts, SortCounts more)
+{
+	sorts->sorts += more.sorts;
+	sorts->overlapped += more.overlapped;
+	sorts->repeated += more.repeated;
+	sorts->stuck = sorts->stuck || more.stuck;
+}
+
+// Tears the Scene down, twice over, as a swap of Scenes may, and loads it again, adding its sorts to the run's. False,
+// with the failure logged as a FAIL and kept for the error screen, if it can't be loaded again.
+static bool reload_scene(Launch *launch, SortCounts *sorts)
+{
+	add_sorts(sorts, core_unload(launch->scene));
+	add_sorts(sorts, core_unload(launch->scene));
+	xsdk_log_write("splat: %s torn down twice; loading it again", launch->name);
+	return load_scene(launch);
+}
+
 // Draws the Scene from the flight's camera, or the error screen if it can't be drawn, until Back, with the build's
-// label once text is open, and timed if perf isn't NULL. A check run checks frame 1, and again each frame Start returns
-// to its camera. Returns whether frame 1 was drawn and, in a check run or on the error screen, checked.
-static bool draw_until_back(const Launch *launch, Sorter *sorter, const XsdkShader *vertex, const XsdkShader *pixel,
-	const XsdkBlendState *blend, bool text, Perf *perf)
+// label once text is open, and timed if perf isn't NULL. A check run checks frame 1, then tears the Scene down, loads it
+// again and checks frame RELOAD_FRAME, and checks again each frame Start returns to its camera. Adds the sorts of any
+// Scene it tears down to sorts. Returns whether frame 1 was drawn and, in a check run or on the error screen, checked.
+static bool draw_until_back(Launch *launch, const Core *core, bool text, Perf *perf, SortCounts *sorts)
 {
 	static char lines[ERROR_BYTES + ERROR_BYTES / ERROR_COLUMNS + 1];
 	wrap(launch->error, ERROR_COLUMNS, lines, sizeof lines);
 	char label[LABEL_BYTES];
-	snprintf(label, sizeof label, "splat experiment %s, built %s", build_commit, build_time);
+	snprintf(label, sizeof label, "splat check %s, built %s", build_commit, build_time);
 	static Flight flight;
-	flight_begin(&flight, &launch->camera, launch->speed);
+	flight_begin(&flight, &launch->camera, launch->scene->speed);
 	// prepare has drawn from this camera already, unless the Scene can't be drawn, when nothing reads the constants.
 	float constants[CAMERA_CONSTANT_GROUPS * 4] = { 0 };
 	if (!launch->error[0] && !camera_constants(&launch->camera, constants))
@@ -590,6 +441,13 @@ static bool draw_until_back(const Launch *launch, Sorter *sorter, const XsdkShad
 				"splat: frame %u: the flight's camera can't be drawn from; the last one stays", (unsigned)frame);
 		else if (fabsf(constants[1]) > most_lean)
 			most_lean = fabsf(constants[1]);
+		// The frame after a check run's first: the Scene drawn again after its teardown should match the same pixels.
+		bool reloaded = false;
+		if (launch->checking && !launch->error[0] && frame == RELOAD_FRAME) {
+			reloaded = reload_scene(launch, sorts);
+			if (!reloaded)
+				wrap(launch->error, ERROR_COLUMNS, lines, sizeof lines);
+		}
 		uint32_t address;
 		const NTSTATUS status = xsdk_present_begin(&address, BEGIN_TIMEOUT_MS);
 		if (!NT_SUCCESS(status)) {
@@ -599,31 +457,27 @@ static bool draw_until_back(const Launch *launch, Sorter *sorter, const XsdkShad
 		if (perf)
 			perf_frame_start(perf, frame);
 		// Frame 0's background is whatever eDRAM held, so the checks look at frame 1 and later.
-		const bool check_now = frame >= 1 && launch->checking && (frame == 1 || returned);
+		const bool check_now = frame >= 1 && launch->checking && !launch->error[0] && (frame == 1 || returned || reloaded);
 		if (launch->error[0]) {
 			draw_error_screen(lines, text);
 		} else {
 			// A frame the checks look at is drawn in its own camera's order; others may draw the last order done.
 			SortTaken taken;
-			uint32_t splats;
-			const int32_t buffer = sorter_frame(sorter, &camera, check_now, &splats, &taken);
+			const uint32_t splats = core_draw(core, launch->scene, &camera, constants, check_now, &taken);
 			if (taken.taken && perf)
 				perf_sorted(perf, taken.sort_us, taken.copy_us);
 			if (perf)
 				perf_drawn(perf, splats);
 			if (check_now)
 				xsdk_log_write("splat: frame %u: %u of %u Splats visible", (unsigned)frame, (unsigned)splats,
-					(unsigned)launch->splat_count);
-			const uint32_t fence = draw(launch, buffer, splats, constants, vertex, pixel, blend);
-			if (fence)
-				sorter_drawn(sorter, fence);
+					(unsigned)launch->scene->splat_count);
 		}
 		// Not on a frame the checks look at, so that it never covers a pixel they read.
 		if (text && frame >= LABEL_FIRST_FRAME && !check_now)
 			xsdk_text_draw(LABEL_LEFT, LABEL_TOP, 1, LABEL_ARGB, label);
 		// Copies the frame into the front buffer, then clears eDRAM to the background for the next one.
 		xsdk_gpu_resolve(address, FRAME_WIDTH, FRAME_HEIGHT,
-			launch->error[0] ? ERROR_BACKGROUND_ARGB : launch->background_argb);
+			launch->error[0] ? ERROR_BACKGROUND_ARGB : launch->scene->background_argb);
 		if (perf)
 			perf_frame_end(perf, frame);
 		if (orbit_ends) {
@@ -636,7 +490,7 @@ static bool draw_until_back(const Launch *launch, Sorter *sorter, const XsdkShad
 		else if (check_now && frame == 1)
 			checked = check_frame(launch, address, "");
 		else if (check_now)
-			check_frame(launch, address, "after Start, ");
+			check_frame(launch, address, returned ? "after Start, " : "after loading again, ");
 		xsdk_present_end();
 	}
 	if (bench)
@@ -648,7 +502,7 @@ static bool draw_until_back(const Launch *launch, Sorter *sorter, const XsdkShad
 
 int main(void)
 {
-	xsdk_log_write("splat: splat experiment %s, built %s", build_commit, build_time);
+	xsdk_log_write("splat: splat check %s, built %s", build_commit, build_time);
 	xsdk_log_write("splat: the Scene beside the title; press Back to end");
 	const NTSTATUS splash = xsdk_splash_show(SPLASH_MS);
 	if (!NT_SUCCESS(splash))
@@ -658,41 +512,16 @@ int main(void)
 		xsdk_log_write("splat: xsdk_gpu_open failed: 0x%08X", (unsigned)status);
 		return finish(1);
 	}
-	XsdkShader vertex = { .microcode = NULL };
-	XsdkShader pixel = { .microcode = NULL };
-	status = xsdk_shader_load(&vertex, splat_vert.container, splat_vert.container_bytes);
-	if (!NT_SUCCESS(status)) {
-		xsdk_log_write("splat: xsdk_shader_load(splat.vert) failed: 0x%08X", (unsigned)status);
+	static Core core;
+	status = core_open(&core);
+	if (!NT_SUCCESS(status))
 		return finish(1);
-	}
-	status = xsdk_shader_load(&pixel, splat_frag.container, splat_frag.container_bytes);
-	if (!NT_SUCCESS(status)) {
-		xsdk_log_write("splat: xsdk_shader_load(splat.frag) failed: 0x%08X", (unsigned)status);
-		return finish(1);
-	}
-	status = xsdk_shader_set_vertex_layout(&vertex, layout, sizeof layout / sizeof layout[0], strides);
-	if (!NT_SUCCESS(status)) {
-		xsdk_log_write("splat: xsdk_shader_set_vertex_layout failed: 0x%08X", (unsigned)status);
-		return finish(1);
-	}
-	// Back to front, premultiplied: the frame becomes colour * alpha + frame * (1 - alpha).
-	XsdkBlendState blend;
-	xsdk_gpu_blend_state(&blend,
-		&(XsdkBlend){
-			.color_source = XSDK_BLEND_ONE,
-			.color_dest = XSDK_BLEND_ONE_MINUS_SRC_ALPHA,
-			.color_op = XSDK_BLEND_OP_ADD,
-			.alpha_source = XSDK_BLEND_ONE,
-			.alpha_dest = XSDK_BLEND_ONE_MINUS_SRC_ALPHA,
-			.alpha_op = XSDK_BLEND_OP_ADD,
-			.write_mask = XSDK_WRITE_ALL,
-		});
 	// Big: the camera's constants and the Scene's state stay off the stack.
 	static Launch launch;
-	static Sorter sorter;
-	launch.background_argb = 0xFF000000u;
+	static CoreScene scene;
+	launch.scene = &scene;
 	// A Scene that can't be drawn shows the error screen until Back.
-	const bool drawable = prepare(&launch, &sorter);
+	const bool drawable = prepare(&launch);
 	// Text draws the build's label, and the error screen. Without it the Scene is still drawn, unlabelled.
 	status = xsdk_text_open();
 	const bool text = NT_SUCCESS(status);
@@ -704,7 +533,7 @@ int main(void)
 	bool timed = false;
 	if (drawable && !launch.checking) {
 		const uint32_t bench_frames = launch.bench_seconds ? (launch.bench_seconds + 1) * REFRESH_HZ : 0;
-		timed = NT_SUCCESS(perf_open(&perf, launch.splat_count, bench_frames));
+		timed = NT_SUCCESS(perf_open(&perf, scene.splat_count, bench_frames));
 		if (timed && bench_frames)
 			xsdk_log_write("splat: a Benchmark, one bench: line at its end");
 		else if (bench_frames)
@@ -721,17 +550,18 @@ int main(void)
 		return finish(1);
 	}
 	bool checked = false;
+	SortCounts sorts = { 0 };
 	if (width == FRAME_WIDTH && height == FRAME_HEIGHT)
-		checked = draw_until_back(&launch, &sorter, &vertex, &pixel, &blend, text, timed ? &perf : NULL);
+		checked = draw_until_back(&launch, &core, text, timed ? &perf : NULL, &sorts);
 	else
 		xsdk_log_write("splat: the display gave %ux%u, not %ux%u", (unsigned)width, (unsigned)height,
 			(unsigned)FRAME_WIDTH, (unsigned)FRAME_HEIGHT);
 	// A check run or an error screen that ends before its checks have looked at a frame has proved nothing.
 	if ((launch.checking || !drawable) && !checked)
 		check("a frame was drawn and checked", false);
+	// The GPU finishes with the Scene's buffers and the workers stop before the memory they read and write is freed.
+	add_sorts(&sorts, core_unload(&scene));
 	xsdk_present_close();
-	// The worker stops before the memory it reads and writes is freed.
-	const SortCounts sorts = sorter_close(&sorter);
 	if (drawable) {
 		xsdk_log_write("splat: %u sorts, %u of them over a buffer a queued draw might read, %u for a camera already "
 					   "sorted for",
@@ -743,16 +573,8 @@ int main(void)
 		perf_close(&perf);
 	if (text)
 		xsdk_text_close();
-	if (launch.memory)
-		xsdk_gpu_free(launch.memory);
-	if (launch.indices)
-		xsdk_gpu_free(launch.indices);
-	free(launch.records);
-	free(launch.boxes);
 	free(launch.pixels_data);
-	free(launch.scene_data);
-	xsdk_shader_free(&pixel);
-	xsdk_shader_free(&vertex);
+	core_close(&core);
 	status = xsdk_gpu_close();
 	if (!NT_SUCCESS(status))
 		xsdk_log_write("splat: xsdk_gpu_close failed: 0x%08X", (unsigned)status);

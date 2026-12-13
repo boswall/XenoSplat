@@ -1,10 +1,11 @@
-# splat: the Gaussian splat viewer. Build it with xsdk's toolchain file (see ../AGENTS.md, "Building a title"):
+# splat: the drawing core (core.h), and the Check title built from it (check/). Build it with xsdk's toolchain file
+# (see ../AGENTS.md, "Building a title"):
 #   cmake -S . -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE=$(realpath ../../xsdk)/cmake/xsdk.cmake \
 #     -DXSDK_TOOLCHAIN=$HOME/xsdk-gcc -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake_minimum_required(VERSION 3.25)
 project(splat C)
 
-# Break the viewer on purpose, so that the checks meant to catch it can be seen to fail. One break, or a list of breaks
+# Break the drawing core or the Check title on purpose, so that the checks meant to catch it can be seen to fail. One break, or a list of breaks
 # that don't hide each other ("start;pitch"):
 #   focal       the projection a quarter too wide (one_splat's edge pixels fail)
 #   heading     the error screen's heading drawn in its background's colour (its check fails)
@@ -22,9 +23,10 @@ project(splat C)
 #   cull        Chunks culled by the frustum not widened 1.3 times (surround's pixels at the frame's sides fail)
 #   reach       each quad reaches half way to where its Splat's alpha falls to 1/255 (faint's 1-sigma pixels fail)
 #   workers     each sort worker places its Splats as if the slices before its own were empty (overlap's stacks fail)
+#   reload      a Scene loaded again in one run gets zero Draw records (a check run's pixels after loading again fail)
 set(VIEWER_BREAK "" CACHE STRING
-	"Break the viewer on purpose: a list of focal, heading, quaternion, dilation, start, pitch, roll, sort, follow, still, fence, bench, cull, reach and workers; empty for none")
-set(breaks focal heading quaternion dilation start pitch roll sort follow still fence bench cull reach workers)
+	"Break the viewer on purpose: a list of focal, heading, quaternion, dilation, start, pitch, roll, sort, follow, still, fence, bench, cull, reach, workers and reload; empty for none")
+set(breaks focal heading quaternion dilation start pitch roll sort follow still fence bench cull reach workers reload)
 foreach(break_name IN LISTS VIEWER_BREAK)
 	if(NOT break_name IN_LIST breaks)
 		message(FATAL_ERROR "VIEWER_BREAK=${VIEWER_BREAK}: ${break_name} isn't one of ${breaks}")
@@ -37,8 +39,6 @@ if(NOT VIEWER_SORT_WORKERS MATCHES "^[1-4]$")
 	message(FATAL_ERROR "VIEWER_SORT_WORKERS=${VIEWER_SORT_WORKERS} isn't 1 to 4")
 endif()
 
-# The target names the .xex and its log, so Aurora's file browser shows splat_experiment.xex.
-set(title splat_experiment)
 # The build's commit and time, written again each build (build_info.cmake).
 set(build_info "${CMAKE_CURRENT_BINARY_DIR}/build_info.c")
 add_custom_target(build_info
@@ -46,16 +46,25 @@ add_custom_target(build_info
 		"${CMAKE_CURRENT_SOURCE_DIR}/build_info.cmake"
 	BYPRODUCTS "${build_info}"
 	VERBATIM)
-add_executable(${title} main.c bench.c camera.c cull.c files.c flight.c perf.c pixels.c scene.c sort.c "${build_info}")
-add_dependencies(${title} build_info)
-target_include_directories(${title} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-set_target_properties(${title} PROPERTIES C_STANDARD 17 C_EXTENSIONS ON)
-target_compile_options(${title} PRIVATE -Wall -Wextra -Werror)
-target_compile_definitions(${title} PRIVATE VIEWER_SORT_WORKERS=${VIEWER_SORT_WORKERS})
+
+# The drawing core: loading a Scene, its sort, its frames and its teardown, for every title built here.
+add_library(splat_core STATIC core.c camera.c cull.c files.c flight.c perf.c scene.c sort.c "${build_info}")
+add_dependencies(splat_core build_info)
+target_include_directories(splat_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+set_target_properties(splat_core PROPERTIES C_STANDARD 17 C_EXTENSIONS ON)
+target_compile_options(splat_core PUBLIC -Wall -Wextra -Werror)
+target_compile_definitions(splat_core PUBLIC VIEWER_SORT_WORKERS=${VIEWER_SORT_WORKERS})
 foreach(break_name IN LISTS VIEWER_BREAK)
 	string(TOUPPER "${break_name}" break_name)
-	target_compile_definitions(${title} PRIVATE VIEWER_BREAK_${break_name})
+	target_compile_definitions(splat_core PUBLIC VIEWER_BREAK_${break_name})
 endforeach()
-# Writes splat_experiment_shaders.h, with splat_vert and splat_frag.
-xsdk_add_shaders(${title} splat.vert splat.frag)
-xsdk_add_xex(${title} NAME "splat experiment")
+# Writes splat_core_shaders.h, with splat_vert and splat_frag, for core.c alone.
+xsdk_add_shaders(splat_core splat.vert splat.frag)
+
+# The Check title: the target names the .xex and its log, so Aurora's file browser shows splat_check.xex. It goes in the
+# tests folder of the install folder (docs/console-runs.md).
+add_executable(splat_check check/main.c check/bench.c check/pixels.c)
+target_include_directories(splat_check PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/check")
+set_target_properties(splat_check PROPERTIES C_STANDARD 17 C_EXTENSIONS ON)
+target_link_libraries(splat_check PRIVATE splat_core)
+xsdk_add_xex(splat_check NAME "splat check")

@@ -148,9 +148,13 @@ typedef struct {
 	uint32_t overlapped;
 	// Sorts asked for the axis and Chunks the last ask was already for, as a still camera would cause: none should.
 	uint32_t repeated;
+	// A semaphore failed, so the workers were left as they were: they may still read the records, boxes and buffers,
+	// and the Sorter itself, so none of them may be freed or reused.
+	bool stuck;
 } SortCounts;
 
-// Stops the workers and frees the scratch; safe on a Sorter that didn't open. Gives what the sorts did.
+// Stops the workers and frees the scratch; safe on a Sorter that didn't open, and to call again. Gives what the sorts
+// did.
 SortCounts sorter_close(Sorter *sorter);
 
 #endif

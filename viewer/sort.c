@@ -609,8 +609,11 @@ SortCounts sorter_close(Sorter *sorter)
 		SortTaken ignored;
 		take_finished(sorter, true, &ignored);
 	}
-	const SortCounts counts = { .sorts = sorter->sorts, .overlapped = sorter->overlapped, .repeated = sorter->repeated };
-	if (__atomic_load_n(&sorter->stuck, __ATOMIC_ACQUIRE)) {
+	const SortCounts counts = { .sorts = sorter->sorts,
+		.overlapped = sorter->overlapped,
+		.repeated = sorter->repeated,
+		.stuck = __atomic_load_n(&sorter->stuck, __ATOMIC_ACQUIRE) };
+	if (counts.stuck) {
 		xsdk_log_write("splat: a semaphore of the sort's failed, so its workers, semaphores and scratch are left as "
 					   "they are: 0x%08X",
 			(unsigned)STATUS_UNSUCCESSFUL);

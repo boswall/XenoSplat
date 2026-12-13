@@ -41,6 +41,15 @@ static void close_handle(HANDLE handle, const char *path)
 		xsdk_log_write("splat: NtClose(%s) failed: 0x%08X", path, (unsigned)status);
 }
 
+const char *files_read_failure(NTSTATUS status)
+{
+	if (status == STATUS_OBJECT_NAME_NOT_FOUND)
+		return "it isn't there";
+	if (status == STATUS_INSUFFICIENT_RESOURCES)
+		return "it's larger than the title takes";
+	return "it can't be read";
+}
+
 NTSTATUS files_read(const char *name, uint32_t max_bytes, uint8_t **data, uint32_t *bytes)
 {
 	*data = NULL;
