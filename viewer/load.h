@@ -16,8 +16,8 @@ typedef struct {
 	CoreScene *scene;
 	char name[FILES_NAME_BYTES];
 	CoreProgress progress;
-	// The read's result, once load_finished has said so.
-	bool read;
+	// Whether the read succeeded, once load_finished has said it's finished.
+	bool succeeded;
 	CoreFailure failure;
 	// Set by the worker, last.
 	uint32_t finished;
@@ -26,7 +26,8 @@ typedef struct {
 // Starts reading the Scene file name into scene, which holds no Scene and isn't touched until load_finished. A thread
 // that can't be started is logged with its status, and returned.
 NTSTATUS load_start(Load *load, CoreScene *scene, const char *name);
-// Whether the read has finished; once it has, its thread is closed, and load->read and load->failure say how it went.
+// Whether the read has finished; once it has, its thread is closed, and load->succeeded and load->failure say how it
+// went.
 // False for a load not started.
 bool load_finished(Load *load);
 // Waits for the read to finish, as load_finished then says it has.

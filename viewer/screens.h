@@ -48,6 +48,10 @@ enum {
 	// The list's first row, where a missing or empty Scenes folder's message starts too, as does the loading screen's
 	// title.
 	SCREENS_LIST_TOP = SCREENS_SAFE_TOP + 2 * SCREENS_ROW,
+	// The loading screen's progress bar, two rows under its title.
+	SCREENS_BAR_TOP = SCREENS_LIST_TOP + 2 * SCREENS_ROW,
+	// Why a load failed: its reason, and the names of the file and of the Scene dropped for it.
+	SCREENS_FAILURE_BYTES = CORE_REASON_BYTES + 2 * FILES_NAME_BYTES + 96,
 	// The rows under the list, above the hint, where a failed load says why.
 	SCREENS_DETAIL_ROWS = 3,
 	SCREENS_DETAIL_TOP = SCREENS_SAFE_BOTTOM - (2 + SCREENS_DETAIL_ROWS) * SCREENS_ROW,
@@ -108,7 +112,7 @@ typedef struct {
 	int32_t held_step;
 	double next_repeat;
 	// Why the last load failed, in the browser until the highlight moves or another load starts; empty for none.
-	char failure[2 * SCENE_REASON_BYTES + 2 * FILES_NAME_BYTES];
+	char failure[SCREENS_FAILURE_BYTES];
 	// Two slots for Scenes, so that the one being flown stays loaded while another loads: the Scene flown, if any, is
 	// in slot flown, and a load goes into the other. The flight is through the Scene flown, from its Start camera.
 	CoreScene scenes[2];

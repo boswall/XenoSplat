@@ -14,7 +14,7 @@ enum {
 static uint32_t read_scene(void *context)
 {
 	Load *const load = context;
-	load->read = core_read(load->scene, load->name, &load->progress, &load->failure);
+	load->succeeded = core_read(load->scene, load->name, &load->progress, &load->failure);
 	__atomic_store_n(&load->finished, 1, __ATOMIC_RELEASE);
 	return 0;
 }

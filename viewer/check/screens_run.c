@@ -23,6 +23,9 @@ enum {
 	SWAPS = 10,
 	// The most frames a load may take: ten seconds of them.
 	LOAD_FRAMES = 600,
+	// The fewest pixels of the loading screen's bar along its row: more than half the frame's width, which no line of
+	// text the screens draw there would reach in either colour alone.
+	BAR_PIXELS = CORE_FRAME_WIDTH / 2,
 };
 
 // The clock the script steps: a 60 Hz frame each frame.
@@ -294,9 +297,20 @@ static bool run_load(Run *run, const ExpectedPixels *first)
 	ScreensEvents events;
 	if (!highlight(run, FIRST_ENTRY) || !draw_open_frame(run, INPUT_GAMEPAD_A, 0, false, &events))
 		return false;
-	const bool looked = check_text_row(run->address, SCREENS_LIST_TOP + SCREENS_ROW / 2, SCREENS_BACKGROUND_ARGB,
+	bool looked = check_text_row(run->address, SCREENS_LIST_TOP + SCREENS_ROW / 2, SCREENS_BACKGROUND_ARGB,
 		SCREENS_TEXT_ARGB, "A in the browser shows the loading screen");
+	// The bar: dim where the load has yet to go, bright where it's been.
+	uint32_t dim = 0;
+	uint32_t done = 0;
+	const uint32_t bar_row = SCREENS_BAR_TOP + SCREENS_ROW / 2;
+	looked = looked && row_pixels(run->address, bar_row, SCREENS_HINT_ARGB, NULL, &dim) &&
+		row_pixels(run->address, bar_row, SCREENS_TEXT_ARGB, NULL, &done);
 	xsdk_present_end();
+	if (looked) {
+		xsdk_log_write("splat: the loading screen's bar held %u pixels dim and %u bright", (unsigned)dim,
+			(unsigned)done);
+		check("the loading screen shows a progress bar", dim + done > BAR_PIXELS);
+	}
 	const bool on_a = events.loaded || events.failed;
 	uint32_t frames = 0;
 	if (!looked || !await_load(run, &events, &frames))
@@ -378,7 +392,7 @@ static bool run_switch(Run *run, const ExpectedPixels *second)
 static bool check_failure_shown(Run *run, const ScreensEvents *events, const char *opening, const char *holding,
 	const char *name)
 {
-	char message[512];
+	char message[SCREENS_FAILURE_BYTES];
 	screens_message(&run->screens, message, sizeof message);
 	xsdk_log_write("splat: the browser says: %s", message);
 	char words[256];
@@ -410,9 +424,32 @@ static bool run_broken(Run *run, const ExpectedPixels *second)
 		run, second, "B after a broken Scene file, the Scene flown kept, from the Start camera: ");
 }
 
+// From the browser, the second Scene, then the big one under a cap that holds it alone but not with the second: the
+// second is dropped to make room, and the big one loads; then the second again. False if a frame couldn't be begun.
+static bool run_drop_and_load(Run *run)
+{
+	ScreensEvents events;
+	if (!choose_and_load(run, BIG_ENTRY, &events))
+		return false;
+	const uint32_t big = core_memory_in_use();
+	if (!pause_and_choose(run, SCREENS_MENU_OPEN, NULL) || !choose_and_load(run, SECOND_ENTRY, &events) ||
+		!pause_and_choose(run, SCREENS_MENU_OPEN, NULL))
+		return false;
+	xsdk_log_write("splat: the memory cap set at %u bytes, what the big Scene takes alone; the Scene flown takes %u",
+		(unsigned)big, (unsigned)core_memory_in_use());
+	core_cap_memory(big);
+	const bool ran = choose_and_load(run, BIG_ENTRY, &events);
+	core_cap_memory(0);
+	if (!ran)
+		return false;
+	check_loaded(run, &events, BIG_ENTRY, "a Scene memory can hold only alone loads, the Scene flown dropped for it");
+	// The swaps start on the second Scene, as they end on it.
+	return pause_and_choose(run, SCREENS_MENU_OPEN, NULL) && choose_and_load(run, SECOND_ENTRY, &events);
+}
+
 // A load that memory can't hold even alone, the cap set just past what the Scene flown takes: the Scene flown is
-// dropped to make room, the load fails again, and the browser says both. Then the second Scene again, uncapped.
-// False if a frame couldn't be begun.
+// dropped to make room, the load fails again, and the browser says both. Then a drop that makes room. False if a frame
+// couldn't be begun.
 static bool run_memory(Run *run)
 {
 	const uint32_t in_use = core_memory_in_use();
@@ -426,10 +463,7 @@ static bool run_memory(Run *run)
 			"Overlap.XSPLAT was closed to make room for it", "A on a Scene memory can't hold"))
 		return false;
 	check("a load that failed for memory after dropping the Scene flown leaves none", !screens_scene(&run->screens));
-	if (!choose_and_load(run, SECOND_ENTRY, &events))
-		return false;
-	check_loaded(run, &events, SECOND_ENTRY, "A after a load that failed for memory loads the Scene chosen");
-	return true;
+	return run_drop_and_load(run);
 }
 
 // The memory a leak would show in: the heap's bytes in use, and the title's physical pages, which hold GPU memory.

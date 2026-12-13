@@ -13,8 +13,7 @@ enum {
 	HEADING_TOP = SCREENS_SAFE_TOP,
 	HINT_TOP = SCREENS_SAFE_BOTTOM - SCREENS_ROW,
 	LIST_ROWS = (SCREENS_DETAIL_TOP - SCREENS_ROW - SCREENS_LIST_TOP) / SCREENS_ROW,
-	// The loading screen's progress bar, two rows under the title: a full block a cell.
-	BAR_TOP = SCREENS_LIST_TOP + 2 * SCREENS_ROW,
+	// The loading screen's progress bar: a full block a cell.
 	BAR_CELLS = 50,
 	// The cells a row holds at the browser's size, and the two the highlight's marker takes before each name.
 	COLUMNS = (SCREENS_SAFE_RIGHT - SCREENS_SAFE_LEFT) / (XSDK_TEXT_CELL_WIDTH * SCREENS_SCALE),
@@ -54,13 +53,13 @@ NTSTATUS screens_open(Screens *screens, const Core *core, const char *folder)
 	return backdrop_open(&screens->backdrop);
 }
 
-// The Scene flown, loaded or not, and the slot a load goes into.
-static CoreScene *flown(Screens *screens)
+// The Scene flown's slot, loaded or not, and the free slot a load goes into.
+static CoreScene *flown_slot(Screens *screens)
 {
 	return &screens->scenes[screens->flown];
 }
 
-static CoreScene *loading(Screens *screens)
+static CoreScene *free_slot(Screens *screens)
 {
 	return &screens->scenes[!screens->flown];
 }
@@ -163,7 +162,7 @@ static void load_failed(Screens *screens, const CoreFailure *failure, ScreensEve
 // Starts reading the Scene file at load_path into the free slot.
 static void start_load(Screens *screens, ScreensEvents *events)
 {
-	const NTSTATUS status = load_start(&screens->load, loading(screens), screens->load_path);
+	const NTSTATUS status = load_start(&screens->load, free_slot(screens), screens->load_path);
 	if (!NT_SUCCESS(status)) {
 		CoreFailure failure = { .status = status };
 		snprintf(failure.reason, sizeof failure.reason, "its load couldn't be started");
@@ -177,21 +176,28 @@ static void start_load(Screens *screens, ScreensEvents *events)
 // memory ran out with a Scene flown, that's dropped and the load tried again.
 static void finish_load(Screens *screens, const ScreensInput *input, ScreensEvents *events)
 {
-	CoreScene *const scene = loading(screens);
+	CoreScene *const scene = free_slot(screens);
 	CoreFailure failure = screens->load.failure;
-	if (!screens->load.read || !core_upload(scene, &failure)) {
-		if (failure.status == STATUS_NO_MEMORY && flown(screens)->loaded && !screens->dropped) {
-			xsdk_log_write("splat: %s is closed to make room for %s", flown(screens)->name, screens->load_path);
-			snprintf(screens->dropped_name, sizeof screens->dropped_name, "%s", flown(screens)->name);
+	if (!screens->load.succeeded || !core_upload(scene, &failure)) {
+		// Only memory the Scene flown holds is worth its dropping; the load is read again from the start, as its read
+		// freed what it took.
+		if (failure.status == STATUS_NO_MEMORY && flown_slot(screens)->loaded && !screens->dropped) {
+			xsdk_log_write("splat: %s is closed to make room for %s", flown_slot(screens)->name, screens->load_path);
+			snprintf(screens->dropped_name, sizeof screens->dropped_name, "%s", flown_slot(screens)->name);
 			screens->dropped = true;
-			unload(screens, flown(screens));
+			unload(screens, flown_slot(screens));
+#ifdef VIEWER_BREAK_RETRY
+			// Broken on purpose: the load isn't tried again once the Scene flown is dropped.
+			load_failed(screens, &failure, events);
+#else
 			start_load(screens, events);
+#endif
 			return;
 		}
 		load_failed(screens, &failure, events);
 		return;
 	}
-	unload(screens, flown(screens));
+	unload(screens, flown_slot(screens));
 	screens->flown = !screens->flown;
 	core_start_camera(scene, &screens->start);
 	flight_begin(&screens->flight, &screens->start, scene->speed);
@@ -209,7 +215,7 @@ static void begin_load(Screens *screens, uint32_t entry, const ScreensInput *inp
 	screens->load_began = input->seconds;
 #ifdef VIEWER_BREAK_KEEP
 	// Broken on purpose: the Scene flown is torn down before the load, so a load that fails leaves none.
-	unload(screens, flown(screens));
+	unload(screens, flown_slot(screens));
 #endif
 	start_load(screens, events);
 #ifdef VIEWER_BREAK_BLOCKING
@@ -232,7 +238,7 @@ static ScreensEvents update_browser(Screens *screens, const ScreensInput *input,
 		return events;
 	}
 #endif
-	if (pressed & INPUT_GAMEPAD_B && flown(screens)->loaded) {
+	if (pressed & INPUT_GAMEPAD_B && flown_slot(screens)->loaded) {
 		screens->screen = SCREEN_FLYING;
 		return events;
 	}
@@ -283,7 +289,7 @@ static void resume(Screens *screens)
 {
 #ifdef VIEWER_BREAK_RESUME
 	// Broken on purpose: resuming starts the flight again from the Start camera.
-	flight_begin(&screens->flight, &screens->start, flown(screens)->speed);
+	flight_begin(&screens->flight, &screens->start, flown_slot(screens)->speed);
 #endif
 	screens->screen = SCREEN_FLYING;
 }
@@ -309,13 +315,13 @@ static ScreensEvents update_menu(Screens *screens, const INPUT_GAMEPAD *pad, uin
 #ifdef VIEWER_BREAK_OPEN
 			// Broken on purpose: the Scene is torn down on the way to the browser, so B there has no flight to go back
 			// to.
-			unload(screens, flown(screens));
+			unload(screens, flown_slot(screens));
 #endif
 			enter_browser(screens);
 			break;
 		case SCREENS_MENU_START_CAMERA:
 #ifndef VIEWER_BREAK_HOME
-			flight_begin(&screens->flight, &screens->start, flown(screens)->speed);
+			flight_begin(&screens->flight, &screens->start, flown_slot(screens)->speed);
 #endif
 			screens->screen = SCREEN_FLYING;
 			break;
@@ -469,7 +475,7 @@ static void draw_browser(const Screens *screens)
 #endif
 	}
 	xsdk_text_draw(SCREENS_SAFE_LEFT, HINT_TOP, SCREENS_SCALE, SCREENS_HINT_ARGB,
-		screens->scenes[screens->flown].loaded ? "A open   B back to the Scene   Back quit" : "A open   Back quit");
+		screens_scene(screens) ? "A open   B back to the Scene   Back quit" : "A open   Back quit");
 }
 
 // The loading screen: "Loading" and the Scene's title (its file's name until the Scene info is read), and a bar of
@@ -502,10 +508,14 @@ static void draw_loading(const Screens *screens)
 		memcpy(bar + at, full_block, sizeof full_block - 1);
 	bar[at] = '\0';
 	// The whole bar dim, then the part done over it.
-	xsdk_text_draw(SCREENS_SAFE_LEFT, BAR_TOP, SCREENS_SCALE, SCREENS_HINT_ARGB, bar);
+#ifdef VIEWER_BREAK_LOADING
+	// Broken on purpose: no bar.
+	return;
+#endif
+	xsdk_text_draw(SCREENS_SAFE_LEFT, SCREENS_BAR_TOP, SCREENS_SCALE, SCREENS_HINT_ARGB, bar);
 	bar[(filled < BAR_CELLS ? filled : BAR_CELLS) * (sizeof full_block - 1)] = '\0';
 	if (filled)
-		xsdk_text_draw(SCREENS_SAFE_LEFT, BAR_TOP, SCREENS_SCALE, SCREENS_TEXT_ARGB, bar);
+		xsdk_text_draw(SCREENS_SAFE_LEFT, SCREENS_BAR_TOP, SCREENS_SCALE, SCREENS_TEXT_ARGB, bar);
 }
 
 // A row of the menu: a marker if it's highlighted.
@@ -522,7 +532,7 @@ static void draw_paused(Screens *screens, bool exact)
 {
 	if (!screens->kept) {
 		SortTaken taken;
-		core_draw(screens->core, flown(screens), &screens->camera, screens->constants, exact, &taken);
+		core_draw(screens->core, flown_slot(screens), &screens->camera, screens->constants, exact, &taken);
 		backdrop_keep(&screens->backdrop, screens->cleared_argb);
 		screens->kept = true;
 	}
@@ -538,10 +548,8 @@ static void draw_paused(Screens *screens, bool exact)
 	// Until the Scene info reaches the Viewer (ticket 06), the info page names the file alone.
 	xsdk_text_draw(SCREENS_SAFE_LEFT, HEADING_TOP, SCREENS_SCALE, SCREENS_TEXT_ARGB, "Scene info");
 	char text[MESSAGE_BYTES];
-	snprintf(text, sizeof text, "%s. Its Scene info isn't shown in this version.", flown(screens)->name);
-	char lines[MESSAGE_BYTES + MESSAGE_BYTES / COLUMNS + 1];
-	wrap(text, COLUMNS, lines, sizeof lines);
-	xsdk_text_draw(SCREENS_SAFE_LEFT, SCREENS_LIST_TOP, SCREENS_SCALE, SCREENS_TEXT_ARGB, lines);
+	snprintf(text, sizeof text, "%s. Its Scene info isn't shown in this version.", flown_slot(screens)->name);
+	draw_wrapped(SCREENS_LIST_TOP, LIST_ROWS, SCREENS_TEXT_ARGB, text);
 	xsdk_text_draw(SCREENS_SAFE_LEFT, HINT_TOP, SCREENS_SCALE, SCREENS_HINT_ARGB, "B back");
 }
 
@@ -552,7 +560,7 @@ void screens_draw(Screens *screens, bool exact)
 	// with the flight's, so they share its background.
 	const uint32_t background = screens->screen == SCREEN_BROWSER || screens->screen == SCREEN_LOADING
 		? SCREENS_BACKGROUND_ARGB
-		: flown(screens)->background_argb;
+		: flown_slot(screens)->background_argb;
 	if (background != screens->cleared_argb) {
 		xsdk_gpu_set_target(CORE_FRAME_WIDTH, CORE_FRAME_HEIGHT);
 		screens->cleared_argb = background;
@@ -571,7 +579,7 @@ void screens_draw(Screens *screens, bool exact)
 		return;
 	}
 	SortTaken taken;
-	core_draw(screens->core, flown(screens), &screens->camera, screens->constants, exact, &taken);
+	core_draw(screens->core, flown_slot(screens), &screens->camera, screens->constants, exact, &taken);
 }
 
 uint32_t screens_background(const Screens *screens)

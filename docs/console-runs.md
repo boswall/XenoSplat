@@ -181,18 +181,19 @@ what it needs beside it). It checks the browser on a missing folder (`screens_mi
 empty one (`screens_empty`, which it makes), then on `scenes/`, holding `grid.xsplat`, `Many.xsplat`,
 `one_splat.xsplat`, `Overlap.XSPLAT`, `truncated.xsplat` (a copy of `assets/test/broken_truncated.xsplat`),
 `one_splat.pixels`, `Overlap.pixels`, a `notes.txt` and a folder `sub.xsplat`: the list's order, moving through it, A
-loading `one_splat` (the loading screen on A's frame, the Scene arriving on a later one) and its pixels, the pause menu
+loading `one_splat` (the loading screen and its bar on A's frame, the Scene arriving on a later one) and its pixels, the pause menu
 (Resume, Start and B keeping the camera, Back to the Start camera, the dimmed backdrop, the info page), Open another
 scene with B back and then A on `Overlap`, A on `truncated` (the browser says why, and B returns to `Overlap`, its
-pixels checked), A on `Many` under a memory cap that can't hold it (`Overlap` dropped, and the browser saying so), ten
-swaps between the two with the heap and GPU memory checked, and Quit. Delete `screens.txt` after
+pixels checked), A on `Many` under a memory cap that can't hold it (`Overlap` dropped, and the browser saying so), then
+under one that holds `Many` but not both (`Overlap` dropped, and `Many` loaded), ten swaps between the two with the heap
+and GPU memory checked, and Quit. Delete `screens.txt` after
 (`DELE $X360_SPLAT_DIR/tests/screens.txt` from the server's root), or every later launch is a screens run.
 
 ## Viewer runs
 
 The Viewer, `viewer/build/default.xex`, goes in `$X360_SPLAT_DIR` itself, with the Scene files in
-`$X360_SPLAT_DIR/scenes/`. Its log, `default.log`, holds its start, each load with the time taken (from A to the first frame flown), and failures; it
-writes no periodic lines. A `net_log.txt` beside it streams the log as for the Check title.
+`$X360_SPLAT_DIR/scenes/`. Its log, `default.log`, holds its start, each load with the time taken (from A to the first
+frame flown), and failures; it writes no periodic lines. A `net_log.txt` beside it streams the log as for the Check title.
 
 ## Broken builds
 
@@ -200,7 +201,7 @@ Each check is seen to fail once, from a build broken on purpose in its own folde
 (`viewer/CMakeLists.txt` lists them and what each should fail: `focal`, `heading`, `quaternion`, `dilation`, `start`,
 `pitch`, `roll`, `sort`, `follow`, `still`, `fence`, `bench`, `cull`, `reach`, `workers`, `reload`, `layout`,
 `order`, `message`, `select`, `back`, `pause`, `resume`, `home`, `info`, `open`, `dim`, `quit`, `leak`, `loading`,
-`blocking`, `keep`, `failure`, `dropped`; a list
+`blocking`, `keep`, `failure`, `dropped`, `retry`; a list
 such as `"start;pitch"` breaks several at once):
 
 ```sh

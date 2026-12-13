@@ -161,10 +161,14 @@ static bool expand(CoreScene *scene, CoreProgress *progress, CoreFailure *failur
 	const uint32_t splat_count = scene->scene.splat_count;
 	if (progress)
 		__atomic_store_n(&progress->splat_count, splat_count, __ATOMIC_RELEASE);
-	// The records, then the instance buffers twice over, must fit the address space.
 	const uint64_t records_bytes = (uint64_t)splat_count * DRAW_RECORD_BYTES;
-	if (records_bytes * (1 + SORT_BUFFERS) > UINT32_MAX - (1u << 20))
-		return memory_failed(scene, "the Draw records", records_bytes, failure);
+	// The records, then the instance buffers twice over, must fit the address space: a status that isn't memory
+	// running out, as dropping the Scene flown wouldn't make room.
+	if (records_bytes * (1 + SORT_BUFFERS) > UINT32_MAX - (1u << 20)) {
+		xsdk_log_write("splat: %s's %u Splats need more than the address space holds: 0x%08X", scene->name,
+			(unsigned)splat_count, (unsigned)STATUS_INSUFFICIENT_RESOURCES);
+		return load_failed(scene, STATUS_INSUFFICIENT_RESOURCES, "it's larger than the console's memory", failure);
+	}
 	if (!count_memory(scene, (uint32_t)records_bytes))
 		return memory_failed(scene, "the Draw records, under the memory cap,", records_bytes, failure);
 	scene->records = aligned_alloc(16, (size_t)records_bytes);
