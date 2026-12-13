@@ -1,10 +1,10 @@
 // splat_check: the Check title, built from the drawing core (core.h) that draws Scenes for the Viewer. It loads the
-// Scene named by scene.txt, or else the only .xsplat beside it, and draws its Splats as instanced quads, blended back to
-// front with premultiplied alpha over the Scene's background. With an expected-pixels file beside the Scene file (the
-// Scene file's name with .pixels for .xsplat) it draws from that file's camera and checks its pixels, then tears the
-// Scene down, loads it again and checks the same pixels. Otherwise, with bench.txt beside it, it runs a Benchmark: a fixed orbit from
-// the Start camera, timed, ending in one bench: line (bench.h); and without, the pad flies the camera from the Start
-// camera. It runs until Back, or until the title is left through the Guide's Xbox Home.
+// Scene named by scene.txt, or else the only .xsplat beside it, and draws its Splats as instanced quads, blended back
+// to front with premultiplied alpha over the Scene's background. With an expected-pixels file beside the Scene file
+// (the Scene file's name with .pixels for .xsplat) it draws from that file's camera and checks its pixels, then tears
+// the Scene down, loads it again and checks the same pixels. Otherwise, with bench.txt beside it, it runs a
+// Benchmark: a fixed orbit from the Start camera, timed, ending in one bench: line (bench.h); and without, the pad
+// flies the camera from the Start camera. It runs until Back, or until the title is left through the Guide's Xbox Home.
 //
 // A Scene that can't be found, read or drawn logs one FAIL line with the reason and status, and shows a plain error
 // screen saying so until Back; the title checks that screen's pixels as it checks a Scene's.
@@ -380,9 +380,10 @@ static bool reload_scene(Launch *launch, SortCounts *sorts)
 }
 
 // Draws the Scene from the flight's camera, or the error screen if it can't be drawn, until Back, with the build's
-// label once text is open, and timed if perf isn't NULL. A check run checks frame 1, then tears the Scene down, loads it
-// again and checks frame RELOAD_FRAME, and checks again each frame Start returns to its camera. Adds the sorts of any
-// Scene it tears down to sorts. Returns whether frame 1 was drawn and, in a check run or on the error screen, checked.
+// label once text is open, and timed if perf isn't NULL. A check run checks frame 1, then tears the Scene down, loads
+// it again and checks frame RELOAD_FRAME, and checks again each frame Start returns to its camera. Adds the sorts of
+// any Scene it tears down to sorts. Returns whether frame 1 was drawn and, in a check run or on the error screen,
+// checked.
 static bool draw_until_back(Launch *launch, const Core *core, bool text, Perf *perf, SortCounts *sorts)
 {
 	static char lines[ERROR_BYTES + ERROR_BYTES / ERROR_COLUMNS + 1];
@@ -457,7 +458,8 @@ static bool draw_until_back(Launch *launch, const Core *core, bool text, Perf *p
 		if (perf)
 			perf_frame_start(perf, frame);
 		// Frame 0's background is whatever eDRAM held, so the checks look at frame 1 and later.
-		const bool check_now = frame >= 1 && launch->checking && !launch->error[0] && (frame == 1 || returned || reloaded);
+		const bool check_now =
+			frame >= 1 && launch->checking && !launch->error[0] && (frame == 1 || returned || reloaded);
 		if (launch->error[0]) {
 			draw_error_screen(lines, text);
 		} else {
@@ -568,6 +570,7 @@ int main(void)
 			(unsigned)sorts.sorts, (unsigned)sorts.overlapped, (unsigned)sorts.repeated);
 		check("no instance buffer was rewritten while a queued draw might read it", sorts.overlapped == 0);
 		check("no sort ran for a camera already sorted for, as a still camera would cause", sorts.repeated == 0);
+		check("every teardown stopped the sort's workers", !sorts.stuck);
 	}
 	if (timed)
 		perf_close(&perf);

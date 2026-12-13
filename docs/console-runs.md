@@ -1,8 +1,8 @@
 # Running the Check title on the console
 
-How to get a build of the Check title (`splat_check.xex`) onto the console, run it, and read what it logged. Use xsdk's tools for this
-(`../xsdk/tools/net_log.py`, plus curl for FTP); nothing else is needed. The user launches each run from Aurora,
-because the PC can't launch a title.
+How to get a build of the Check title (`splat_check.xex`) onto the console, run it, and read what it logged. Use xsdk's
+tools for this (`../xsdk/tools/net_log.py`, plus curl for FTP); nothing else is needed. The user launches each run from
+Aurora, because the PC can't launch a title.
 
 ## Once: set up
 
@@ -31,8 +31,8 @@ because the PC can't launch a title.
 ### Run from the hard disk, not the USB stick
 
 On the USB stick (FAT32), each log line cost 71 ms, against 0.31 ms on the hard disk (`xsdk_test`, 2026-12-04;
-`../xsdk/docs/HARDWARE.md`, "What a line costs"). That's enough to wreck any timing the viewer logs. Three of xsdk's
-own file checks also fail there, because they expect the hard disk's filesystem (FATX). Keep `X360_SPLAT_DIR` on the hard
+`../xsdk/docs/HARDWARE.md`, "What a line costs"). That's enough to wreck any timing the viewer logs. Three of xsdk's own
+file checks also fail there, because they expect the hard disk's filesystem (FATX). Keep `X360_SPLAT_DIR` on the hard
 disk (`Hdd1/...`).
 
 ## Each run
@@ -79,9 +79,9 @@ Then ask the user, saying exactly what to launch and what to do:
 > Launch `<X360_SPLAT_DIR>/tests/splat_check.xex` from Aurora's file browser (with the folder spelled out). Wait for
 > the frame, then press Back to end it.
 
-The title shows its build in the bottom-left corner from its third frame, `splat check <commit>, built <time>`,
-and logs the same as its first `splat:` line, so both the screen and the log say which build ran. A `+` after the
-commit means the viewer's files had changed since it.
+The title shows its build in the bottom-left corner from its third frame (its fourth in a check run, whose first two are
+checked), `splat check <commit>, built <time>`, and logs the same as its first `splat:` line, so both the screen and the
+log say which build ran. A `+` after the commit means the viewer's files had changed since it.
 
 Name the hard disk's folder each time: the USB stick may still hold an older copy of the title, and a launch of that
 one leaves no new log in `$X360_SPLAT_DIR/tests` and nothing on the listener.

@@ -83,7 +83,8 @@ uint32_t core_draw(const Core *core, CoreScene *scene, const Camera *camera, con
 	SortTaken *taken);
 
 // Tears the Scene down: waits for the GPU to pass every draw queued so far, stops the sort's workers, then frees its
-// memory. Safe on a CoreScene that holds no Scene, and to call again. Gives what its sorts did; zeroes when it held none.
+// memory. Safe on a CoreScene that holds no Scene, and to call again. Gives what its sorts did; zeroes when it held
+// none.
 SortCounts core_unload(CoreScene *scene);
 
 #endif

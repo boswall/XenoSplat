@@ -340,11 +340,17 @@ static void stop_workers(Sorter *sorter)
 		SortWorker *const worker = &sorter->workers[w];
 		if (!worker->thread)
 			continue;
+		// A worker not told to quit, or not seen to end, may still run: the sort is stuck, and sorter_close keeps what it
+		// may still use.
 		if (post_semaphore(&worker->go, "request")) {
 			const NTSTATUS status = NtWaitForSingleObjectEx(worker->thread, USER_MODE, 0, NULL);
-			if (!NT_SUCCESS(status))
+			if (!NT_SUCCESS(status)) {
 				xsdk_log_write("splat: NtWaitForSingleObjectEx on sort worker %u failed: 0x%08X", (unsigned)w,
 					(unsigned)status);
+				mark_stuck(sorter);
+			}
+		} else {
+			mark_stuck(sorter);
 		}
 		const NTSTATUS status = NtClose(worker->thread);
 		if (!NT_SUCCESS(status))
@@ -609,19 +615,18 @@ SortCounts sorter_close(Sorter *sorter)
 		SortTaken ignored;
 		take_finished(sorter, true, &ignored);
 	}
-	const SortCounts counts = { .sorts = sorter->sorts,
-		.overlapped = sorter->overlapped,
-		.repeated = sorter->repeated,
-		.stuck = __atomic_load_n(&sorter->stuck, __ATOMIC_ACQUIRE) };
+	SortCounts counts = { .sorts = sorter->sorts, .overlapped = sorter->overlapped, .repeated = sorter->repeated };
+	// Stopping the workers can find them stuck as well.
+	if (!__atomic_load_n(&sorter->stuck, __ATOMIC_ACQUIRE))
+		stop_workers(sorter);
+	sorter->started = false;
+	counts.stuck = __atomic_load_n(&sorter->stuck, __ATOMIC_ACQUIRE);
 	if (counts.stuck) {
-		xsdk_log_write("splat: a semaphore of the sort's failed, so its workers, semaphores and scratch are left as "
-					   "they are: 0x%08X",
+		xsdk_log_write("splat: a semaphore or thread of the sort's failed, so its workers, semaphores and scratch are "
+					   "left as they are: 0x%08X",
 			(unsigned)STATUS_UNSUCCESSFUL);
-		sorter->started = false;
 		return counts;
 	}
-	sorter->started = false;
-	stop_workers(sorter);
 	for (uint32_t w = 0; w < SORT_WORKERS; w++) {
 		if (sorter->workers[w].go_made)
 			destroy_semaphore(&sorter->workers[w].go, "worker's semaphore");

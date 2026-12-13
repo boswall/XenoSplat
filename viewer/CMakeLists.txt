@@ -5,8 +5,8 @@
 cmake_minimum_required(VERSION 3.25)
 project(splat C)
 
-# Break the drawing core or the Check title on purpose, so that the checks meant to catch it can be seen to fail. One break, or a list of breaks
-# that don't hide each other ("start;pitch"):
+# Break the drawing core or the Check title on purpose, so that the checks meant to catch it can be seen to fail. One
+# break, or a list of breaks that don't hide each other ("start;pitch"):
 #   focal       the projection a quarter too wide (one_splat's edge pixels fail)
 #   heading     the error screen's heading drawn in its background's colour (its check fails)
 #   quaternion  each rotation's w and x swapped (stretched fails)
@@ -25,7 +25,7 @@ project(splat C)
 #   workers     each sort worker places its Splats as if the slices before its own were empty (overlap's stacks fail)
 #   reload      a Scene loaded again in one run gets zero Draw records (a check run's pixels after loading again fail)
 set(VIEWER_BREAK "" CACHE STRING
-	"Break the viewer on purpose: a list of focal, heading, quaternion, dilation, start, pitch, roll, sort, follow, still, fence, bench, cull, reach, workers and reload; empty for none")
+	"Break the drawing core or the Check title on purpose: a list of the breaks above; empty for none")
 set(breaks focal heading quaternion dilation start pitch roll sort follow still fence bench cull reach workers reload)
 foreach(break_name IN LISTS VIEWER_BREAK)
 	if(NOT break_name IN_LIST breaks)
