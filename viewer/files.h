@@ -17,6 +17,14 @@ enum {
 // failure is logged with the call's name and status.
 NTSTATUS files_read(const char *name, uint32_t max_bytes, uint8_t **data, uint32_t *bytes);
 
+// What a read has done so far, after each piece: the file's bytes in data up to read, of total. Called on the reading
+// thread.
+typedef void (*FilesReport)(void *context, const uint8_t *data, uint32_t read, uint32_t total);
+
+// As files_read, in pieces, calling report (if not NULL) after the file's size is known and after each piece.
+NTSTATUS files_read_reporting(
+	const char *name, uint32_t max_bytes, uint8_t **data, uint32_t *bytes, FilesReport report, void *context);
+
 // Why files_read returned status, in words, for a failure's message; the call that failed has logged its own line.
 const char *files_read_failure(NTSTATUS status);
 

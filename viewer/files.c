@@ -11,6 +11,8 @@
 
 enum {
 	PATH_BYTES = FILES_NAME_BYTES + 8,
+	// A read reports after each piece of this many bytes.
+	PIECE_BYTES = 1u << 20,
 };
 
 // The folder the title was launched from.
@@ -55,10 +57,18 @@ const char *files_read_failure(NTSTATUS status)
 		return "it isn't there";
 	if (status == STATUS_INSUFFICIENT_RESOURCES)
 		return "it's larger than the title takes";
+	if (status == STATUS_NO_MEMORY)
+		return "there isn't the memory for it";
 	return "it can't be read";
 }
 
 NTSTATUS files_read(const char *name, uint32_t max_bytes, uint8_t **data, uint32_t *bytes)
+{
+	return files_read_reporting(name, max_bytes, data, bytes, NULL, NULL);
+}
+
+NTSTATUS files_read_reporting(
+	const char *name, uint32_t max_bytes, uint8_t **data, uint32_t *bytes, FilesReport report, void *context)
 {
 	*data = NULL;
 	*bytes = 0;
@@ -97,15 +107,25 @@ NTSTATUS files_read(const char *name, uint32_t max_bytes, uint8_t **data, uint32
 		close_handle(file, path);
 		return STATUS_NO_MEMORY;
 	}
-	const uint64_t offset = 0;
-	io = (IO_STATUS_BLOCK){ 0, 0 };
-	status = size ? NtReadFile(file, 0, NULL, NULL, &io, buffer, size, &offset) : STATUS_SUCCESS;
-	if (NT_SUCCESS(status) && io.information != size) {
-		status = STATUS_END_OF_FILE;
-		xsdk_log_write("splat: NtReadFile(%s) read %u of %u bytes: 0x%08X", path, (unsigned)io.information,
-			(unsigned)size, (unsigned)status);
-	} else if (!NT_SUCCESS(status)) {
-		xsdk_log_write("splat: NtReadFile(%s) failed: 0x%08X", path, (unsigned)status);
+	if (report)
+		report(context, buffer, 0, size);
+	status = STATUS_SUCCESS;
+	for (uint32_t read = 0; read < size && NT_SUCCESS(status);) {
+		const uint32_t piece = size - read < PIECE_BYTES ? size - read : PIECE_BYTES;
+		const uint64_t offset = read;
+		io = (IO_STATUS_BLOCK){ 0, 0 };
+		status = NtReadFile(file, 0, NULL, NULL, &io, buffer + read, piece, &offset);
+		if (NT_SUCCESS(status) && io.information != piece) {
+			status = STATUS_END_OF_FILE;
+			xsdk_log_write("splat: NtReadFile(%s) read %u of %u bytes: 0x%08X", path,
+				(unsigned)(read + io.information), (unsigned)size, (unsigned)status);
+		} else if (!NT_SUCCESS(status)) {
+			xsdk_log_write("splat: NtReadFile(%s) failed: 0x%08X", path, (unsigned)status);
+		} else {
+			read += piece;
+			if (report)
+				report(context, buffer, read, size);
+		}
 	}
 	close_handle(file, path);
 	if (!NT_SUCCESS(status)) {

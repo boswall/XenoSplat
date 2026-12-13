@@ -4,8 +4,12 @@
 // a clock themselves: the Viewer passes the real ones, and the Check title a script and a clock it steps.
 //
 // Buttons:
-// - Browser: A loads the highlighted Scene, tearing down the one loaded; B goes back to the flight, if a Scene is
-//   loaded; Back ends the screens; the D-pad or left stick moves one entry, the shoulder buttons a page.
+// - Browser: A loads the highlighted Scene; B goes back to the flight, if a Scene is loaded; Back ends the screens; the
+//   D-pad or left stick moves one entry, the shoulder buttons a page.
+// - Loading: no button. The Scene file is read on a worker thread (load.h) while the loading screen shows its title
+//   and a progress bar. The Scene being flown stays loaded until the new one has; if memory can't hold both, it's
+//   dropped and the load tried again. A load that fails goes back to the browser, which says why, and whether the
+//   Scene being flown was dropped.
 // - Flying: Start opens the pause menu; the sticks, triggers and left stick click fly as flight.h says.
 // - Pause menu, over the flight's last frame, kept and dimmed, with the sort's workers idle: A chooses the entry
 //   highlighted (ScreensMenuEntry); B or Start resumes; the D-pad or left stick moves one entry, a shoulder button to
@@ -24,6 +28,7 @@
 #include "core.h"
 #include "files.h"
 #include "flight.h"
+#include "load.h"
 #include "xsdk/kernel.h"
 
 enum {
@@ -39,8 +44,13 @@ enum {
 	SCREENS_TEXT_ARGB = 0xFFF0F0F0,
 	SCREENS_HIGHLIGHT_ARGB = 0xFFFFD040,
 	SCREENS_HINT_ARGB = 0xFF8A94A0,
-	// The list's first row, where a missing or empty Scenes folder's message starts too.
+	SCREENS_WARNING_ARGB = 0xFFFF9070,
+	// The list's first row, where a missing or empty Scenes folder's message starts too, as does the loading screen's
+	// title.
 	SCREENS_LIST_TOP = SCREENS_SAFE_TOP + 2 * SCREENS_ROW,
+	// The rows under the list, above the hint, where a failed load says why.
+	SCREENS_DETAIL_ROWS = 3,
+	SCREENS_DETAIL_TOP = SCREENS_SAFE_BOTTOM - (2 + SCREENS_DETAIL_ROWS) * SCREENS_ROW,
 	// Room for "folder/name" from any folder and name, though the listing keeps only those whose path fits
 	// FILES_NAME_BYTES.
 	SCREENS_PATH_BYTES = 2 * FILES_NAME_BYTES + 1,
@@ -57,12 +67,16 @@ typedef struct {
 typedef struct {
 	// Back in the browser, or Quit in the pause menu: the screens have ended, and the caller stops calling them.
 	bool ended;
-	// A Scene was loaded this frame: screens_scene gives it.
+	// A Scene was loaded this frame: screens_scene gives it, and load_seconds how long its load took, from A.
 	bool loaded;
+	double load_seconds;
+	// A load failed this frame: the browser shows why (screens_message).
+	bool failed;
 } ScreensEvents;
 
 typedef enum {
 	SCREEN_BROWSER,
+	SCREEN_LOADING,
 	SCREEN_FLYING,
 	SCREEN_MENU,
 	SCREEN_INFO,
@@ -93,8 +107,18 @@ typedef struct {
 	// The direction held to move through a list, -1, 0 or 1 entries or pages, and when it next moves again.
 	int32_t held_step;
 	double next_repeat;
-	// The Scene loaded, if any, and the flight through it from its Start camera.
-	CoreScene scene;
+	// Why the last load failed, in the browser until the highlight moves or another load starts; empty for none.
+	char failure[2 * SCENE_REASON_BYTES + 2 * FILES_NAME_BYTES];
+	// Two slots for Scenes, so that the one being flown stays loaded while another loads: the Scene flown, if any, is
+	// in slot flown, and a load goes into the other. The flight is through the Scene flown, from its Start camera.
+	CoreScene scenes[2];
+	uint32_t flown;
+	Load load;
+	char load_path[SCREENS_PATH_BYTES];
+	double load_began;
+	// The Scene flown was dropped to make room for the load, whose name was this.
+	bool dropped;
+	char dropped_name[FILES_NAME_BYTES];
 	Camera start;
 	// What the sorts of every Scene torn down so far did.
 	SortCounts sorts;
@@ -125,12 +149,13 @@ ScreensEvents screens_update(Screens *screens, const ScreensInput *input);
 void screens_draw(Screens *screens, bool exact);
 // The colour the frame's resolve clears to for the next frame: the screen's drawn this frame.
 uint32_t screens_background(const Screens *screens);
-// Tears down the Scene loaded, if any, and frees the list and the backdrop. Gives what the sorts of every Scene loaded
-// did.
+// Waits for a load under way, tears down the Scenes loaded, if any, and frees the list and the backdrop. Gives what the
+// sorts of every Scene loaded did.
 SortCounts screens_close(Screens *screens);
 
-// What the screens show, for the Check title: the browser's list, the message the browser shows in place of an empty
-// one (into text, unwrapped; empty when there's a list), and the Scene loaded (NULL for none).
+// What the screens show, for the Check title: the browser's list; the message the browser shows (into text, unwrapped),
+// why the last load failed or, in place of an empty list, why it's empty, and empty for neither; and the Scene flown
+// (NULL for none).
 const FilesList *screens_list(const Screens *screens);
 void screens_message(const Screens *screens, char *text, size_t bytes);
 const CoreScene *screens_scene(const Screens *screens);

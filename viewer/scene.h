@@ -21,11 +21,6 @@ enum {
 	SCENE_SPLAT_BYTES = 16,
 	// The most bytes of Scene info a Scene file holds.
 	SCENE_INFO_MAX_BYTES = 4096,
-	// What the title takes: 2^20 Splats, whose Draw records take 32 MiB three times over (in the Scene file's order on
-	// the CPU, and in two instance buffers), and a Scene file of up to 20 MiB, room for that many Splats (16 MiB) in
-	// Chunks as small as 192.
-	SCENE_MAX_SPLATS = 1u << 20,
-	SCENE_MAX_BYTES = 20u << 20,
 	SCENE_REASON_BYTES = 160,
 };
 
@@ -48,6 +43,10 @@ typedef struct {
 	uint32_t chunk_count;
 	uint32_t chunk_size;
 } Scene;
+
+// The Scene's title from its Scene info, as soon as the first bytes of a Scene file hold its header and Scene info:
+// false while they don't, or if it has no title. Doesn't check the rest of the file.
+bool scene_title(const uint8_t *data, uint32_t bytes, char *title, size_t title_bytes);
 
 // Checks a Scene file's magic, version, Scene info and sizes. False with the reason why for a file that doesn't match.
 bool scene_parse(const uint8_t *data, uint32_t bytes, Scene *scene, char reason[SCENE_REASON_BYTES]);

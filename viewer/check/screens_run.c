@@ -21,18 +21,23 @@ enum {
 	FULL_STICK = 32767,
 	// Scene swaps the leak check makes between measuring memory.
 	SWAPS = 10,
+	// The most frames a load may take: ten seconds of them.
+	LOAD_FRAMES = 600,
 };
 
 // The clock the script steps: a 60 Hz frame each frame.
 static const double frame_seconds = 1.0 / 60.0;
 
 // The Scenes folder's Scene files, in the order the browser should list them: case ignored, so "Many" comes after
-// "grid" and "Overlap" after "one_splat", where comparing bytes would put both capitals first.
+// "grid" and "Overlap" after "one_splat", where comparing bytes would put both capitals first. truncated.xsplat is
+// broken_truncated.xsplat, cut short.
 static const char *const scenes_folder = "scenes";
-static const char *const scenes_order[] = { "grid.xsplat", "Many.xsplat", "one_splat.xsplat", "Overlap.XSPLAT" };
+static const char *const scenes_order[] = { "grid.xsplat", "Many.xsplat", "one_splat.xsplat", "Overlap.XSPLAT",
+	"truncated.xsplat" };
 enum { SCENES_COUNT = sizeof scenes_order / sizeof scenes_order[0] };
-// The entries the script loads, and their expected-pixels files, rendered from their Start cameras.
-enum { FIRST_ENTRY = 2, SECOND_ENTRY = 3 };
+// The entries the script loads, and the first two's expected-pixels files, rendered from their Start cameras. The
+// memory check loads the biggest, Many, under a cap that can't hold it.
+enum { FIRST_ENTRY = 2, SECOND_ENTRY = 3, BROKEN_ENTRY = 4, BIG_ENTRY = 1 };
 static const char *const first_pixels = "scenes/one_splat.pixels";
 static const char *const second_pixels = "scenes/Overlap.pixels";
 // The first Scene's background, which the pause menu's backdrop dims to the same black.
@@ -143,14 +148,45 @@ static bool check_row_highlighted(Run *run, uint32_t entry, uint32_t background_
 	return looked;
 }
 
-// Presses down count times, then A, giving A's events: in the browser or the pause menu, which each open with their
-// first entry highlighted, this chooses entry count.
-static bool choose(Run *run, uint32_t count, ScreensEvents *events)
+// Highlights entry, in the browser or the pause menu: the left shoulder button to the first, then down.
+static bool highlight(Run *run, uint32_t entry)
 {
-	for (uint32_t i = 0; i < count; i++)
+	if (!press(run, INPUT_GAMEPAD_LEFT_SHOULDER, NULL))
+		return false;
+	for (uint32_t i = 0; i < entry; i++)
 		if (!press(run, INPUT_GAMEPAD_DPAD_DOWN, NULL))
 			return false;
-	return press(run, INPUT_GAMEPAD_A, events);
+	return true;
+}
+
+// Chooses entry in the browser or the pause menu, giving A's events.
+static bool choose(Run *run, uint32_t entry, ScreensEvents *events)
+{
+	return highlight(run, entry) && press(run, INPUT_GAMEPAD_A, events);
+}
+
+// Frames go on until the load A began has loaded or failed, giving the events of the frame it did, and the frames
+// after A's it took; a load still going after LOAD_FRAMES is a FAIL.
+static bool await_load(Run *run, ScreensEvents *events, uint32_t *frames)
+{
+	*frames = 0;
+	while (!events->loaded && !events->failed) {
+		if (++*frames > LOAD_FRAMES) {
+			check("a load ended within ten seconds of frames", false);
+			return false;
+		}
+		if (!tick(run, 0, 0, events))
+			return false;
+	}
+	return true;
+}
+
+// Chooses the browser's entry and waits for its load to end, giving the events of the frame it did. A's release is
+// one of the frames waited, so that a load ending on it is seen.
+static bool choose_and_load(Run *run, uint32_t entry, ScreensEvents *events)
+{
+	uint32_t frames;
+	return highlight(run, entry) && tick(run, INPUT_GAMEPAD_A, 0, events) && await_load(run, events, &frames);
 }
 
 // From flying: Start, then the menu's entry, giving A's events.
@@ -250,12 +286,23 @@ static void check_loaded(const Run *run, const ScreensEvents *events, uint32_t e
 	check(name, events->loaded && scene && strcmp(scene->name, path) == 0);
 }
 
-// A on the first Scene: checks it loaded and its pixels from the Start camera. False if a frame couldn't be begun.
+// A on the first Scene: checks A's frame shows the loading screen and the Scene arrives on a later frame, as the load
+// runs while frames are presented; then that it loaded, and its pixels from the Start camera. False if a frame
+// couldn't be begun.
 static bool run_load(Run *run, const ExpectedPixels *first)
 {
 	ScreensEvents events;
-	if (!choose(run, FIRST_ENTRY, &events))
+	if (!highlight(run, FIRST_ENTRY) || !draw_open_frame(run, INPUT_GAMEPAD_A, 0, false, &events))
 		return false;
+	const bool looked = check_text_row(run->address, SCREENS_LIST_TOP + SCREENS_ROW / 2, SCREENS_BACKGROUND_ARGB,
+		SCREENS_TEXT_ARGB, "A in the browser shows the loading screen");
+	xsdk_present_end();
+	const bool on_a = events.loaded || events.failed;
+	uint32_t frames = 0;
+	if (!looked || !await_load(run, &events, &frames))
+		return false;
+	xsdk_log_write("splat: the load ended %u frames after A's", (unsigned)frames);
+	check("the load ends on a frame after A's, frames presented while it runs", !on_a && frames >= 1);
 	check_loaded(run, &events, FIRST_ENTRY, "A in the browser loads the highlighted Scene");
 	return check_flight_pixels(run, first, "A in the browser, from the Start camera: ");
 }
@@ -320,10 +367,69 @@ static bool run_switch(Run *run, const ExpectedPixels *second)
 		!check_same_flight(run, flown, "B in the browser goes back to the same flight, the camera unchanged"))
 		return false;
 	ScreensEvents events;
-	if (!pause_and_choose(run, SCREENS_MENU_OPEN, NULL) || !choose(run, SECOND_ENTRY, &events))
+	if (!pause_and_choose(run, SCREENS_MENU_OPEN, NULL) || !choose_and_load(run, SECOND_ENTRY, &events))
 		return false;
 	check_loaded(run, &events, SECOND_ENTRY, "A in the browser after Open another scene loads the Scene chosen");
 	return check_flight_pixels(run, second, "after switching Scenes, from the Start camera: ");
+}
+
+// Draws a frame of the browser after a failed load, and checks the message's words begin with opening and hold
+// holding (if not NULL), and that it's drawn under the list. False if the frame couldn't be begun.
+static bool check_failure_shown(Run *run, const ScreensEvents *events, const char *opening, const char *holding,
+	const char *name)
+{
+	char message[512];
+	screens_message(&run->screens, message, sizeof message);
+	xsdk_log_write("splat: the browser says: %s", message);
+	char words[256];
+	snprintf(words, sizeof words, "%s: the browser says \"%s...\"%s%s", name, opening, holding ? " and " : "",
+		holding ? holding : "");
+	check(words, events->failed && strncmp(message, opening, strlen(opening)) == 0 &&
+			(!holding || strstr(message, holding) != NULL));
+	if (!draw_open_frame(run, 0, 0, false, NULL))
+		return false;
+	char drawn[160];
+	snprintf(drawn, sizeof drawn, "%s: the browser shows why under the list", name);
+	const bool looked = check_text_row(run->address, SCREENS_DETAIL_TOP + SCREENS_ROW / 2, SCREENS_BACKGROUND_ARGB,
+		SCREENS_WARNING_ARGB, drawn);
+	xsdk_present_end();
+	return looked;
+}
+
+// A broken Scene file from the second Scene's flight: the browser says why, and B returns to the flight, the second
+// Scene still loaded. False if a frame couldn't be begun.
+static bool run_broken(Run *run, const ExpectedPixels *second)
+{
+	ScreensEvents events;
+	if (!pause_and_choose(run, SCREENS_MENU_OPEN, NULL) || !choose_and_load(run, BROKEN_ENTRY, &events) ||
+		!check_failure_shown(run, &events, "truncated.xsplat couldn't be opened: it's cut short", NULL,
+			"A on a broken Scene file") ||
+		!press(run, INPUT_GAMEPAD_B, NULL))
+		return false;
+	return check_flight_pixels(
+		run, second, "B after a broken Scene file, the Scene flown kept, from the Start camera: ");
+}
+
+// A load that memory can't hold even alone, the cap set just past what the Scene flown takes: the Scene flown is
+// dropped to make room, the load fails again, and the browser says both. Then the second Scene again, uncapped.
+// False if a frame couldn't be begun.
+static bool run_memory(Run *run)
+{
+	const uint32_t in_use = core_memory_in_use();
+	xsdk_log_write("splat: the memory cap set at %u bytes, 1 past what the Scene flown takes", (unsigned)in_use + 1);
+	core_cap_memory(in_use + 1);
+	ScreensEvents events;
+	bool ran = pause_and_choose(run, SCREENS_MENU_OPEN, NULL) && choose_and_load(run, BIG_ENTRY, &events);
+	core_cap_memory(0);
+	if (!ran ||
+		!check_failure_shown(run, &events, "Many.xsplat couldn't be opened: there isn't the memory for it",
+			"Overlap.XSPLAT was closed to make room for it", "A on a Scene memory can't hold"))
+		return false;
+	check("a load that failed for memory after dropping the Scene flown leaves none", !screens_scene(&run->screens));
+	if (!choose_and_load(run, SECOND_ENTRY, &events))
+		return false;
+	check_loaded(run, &events, SECOND_ENTRY, "A after a load that failed for memory loads the Scene chosen");
+	return true;
 }
 
 // The memory a leak would show in: the heap's bytes in use, and the title's physical pages, which hold GPU memory.
@@ -356,7 +462,7 @@ static bool run_swaps(Run *run)
 	for (uint32_t i = 0; i < SWAPS; i++) {
 		ScreensEvents events;
 		const uint32_t entry = i % 2 ? SECOND_ENTRY : FIRST_ENTRY;
-		if (!pause_and_choose(run, SCREENS_MENU_OPEN, NULL) || !choose(run, entry, &events) || !tick(run, 0, 0, NULL))
+		if (!pause_and_choose(run, SCREENS_MENU_OPEN, NULL) || !choose_and_load(run, entry, &events))
 			return false;
 		if (!events.loaded) {
 			check("each Scene swap loaded", false);
@@ -387,7 +493,7 @@ static bool run_scenes(Run *run)
 	if (ran)
 		check_order(run);
 	ran = ran && run_moves(run) && run_load(run, &first) && run_pause(run, &first) && run_switch(run, &second) &&
-		run_swaps(run);
+		run_broken(run, &second) && run_memory(run) && run_swaps(run);
 	ScreensEvents events = { 0 };
 	if (ran && (ran = pause_and_choose(run, SCREENS_MENU_QUIT, &events)))
 		check("Quit in the pause menu ends the screens", events.ended);

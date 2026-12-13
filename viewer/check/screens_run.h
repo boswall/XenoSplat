@@ -3,10 +3,11 @@
 // the screens' state. It needs beside the title:
 // - no screens_missing folder, whose message it checks;
 // - screens_empty, which it makes if it isn't there, holding no Scene file, whose message it checks;
-// - scenes/, holding grid.xsplat, Many.xsplat, one_splat.xsplat and Overlap.XSPLAT, which it checks the browser lists
-//   in that order, and one_splat.pixels and Overlap.pixels, which it checks those two Scenes against as it loads them,
-//   pauses, returns to the Start camera and switches between them. Other files and folders in it are skipped, so a
-//   folder named sub.xsplat and a notes.txt check that they are.
+// - scenes/, holding grid.xsplat, Many.xsplat, one_splat.xsplat, Overlap.XSPLAT and truncated.xsplat (a Scene file cut
+//   short, as assets/test/broken_truncated.xsplat), which it checks the browser lists in that order, and
+//   one_splat.pixels and Overlap.pixels, which it checks those two Scenes against as it loads them, pauses, returns to
+//   the Start camera, switches between them and fails to load the broken one. Other files and folders in it are
+//   skipped, so a folder named sub.xsplat and a notes.txt check that they are.
 #ifndef SPLAT_SCREENS_RUN_H
 #define SPLAT_SCREENS_RUN_H
 

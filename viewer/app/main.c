@@ -34,18 +34,16 @@ static bool run(Screens *screens)
 	for (;;) {
 		ScreensInput input = { .seconds = 0.0 };
 		pads_read(&input.pad);
-		uint64_t before_us = 0;
-		if (perf_now_us(&before_us))
-			input.seconds = (double)before_us / 1e6;
+		uint64_t now_us = 0;
+		if (perf_now_us(&now_us))
+			input.seconds = (double)now_us / 1e6;
 		const ScreensEvents events = screens_update(screens, &input);
 		if (events.ended)
 			return true;
 		if (events.loaded) {
-			uint64_t after_us = before_us;
-			perf_now_us(&after_us);
 			const CoreScene *const scene = screens_scene(screens);
 			xsdk_log_write("splat: loaded %s: %u Splats in %u ms", scene->name, (unsigned)scene->splat_count,
-				(unsigned)((after_us - before_us) / 1000));
+				(unsigned)(events.load_seconds * 1000.0 + 0.5));
 		}
 		uint32_t address;
 		const NTSTATUS status = xsdk_present_begin(&address, CORE_BEGIN_TIMEOUT_MS);

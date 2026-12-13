@@ -125,7 +125,7 @@ static bool check_info(const uint8_t *data, uint32_t bytes, uint32_t info_bytes,
 		return true;
 #endif
 	if (info_bytes == 0) {
-		snprintf(reason, SCENE_REASON_BYTES, "no Scene info, as in the layout before it; convert the Source again");
+		snprintf(reason, SCENE_REASON_BYTES, "it's the layout before Scene info; convert its Source again");
 		return false;
 	}
 	if (info_bytes > SCENE_INFO_MAX_BYTES) {
@@ -155,6 +155,28 @@ static bool check_info(const uint8_t *data, uint32_t bytes, uint32_t info_bytes,
 	return true;
 }
 
+bool scene_title(const uint8_t *data, uint32_t bytes, char *title, size_t title_bytes)
+{
+	if (bytes < SCENE_HEADER_BYTES || memcmp(data, "XSPL", 4) != 0 || u32_at(data, HEADER_VERSION) != VERSION)
+		return false;
+	const uint32_t info_bytes = u32_at(data, HEADER_INFO_BYTES);
+	if (info_bytes > SCENE_INFO_MAX_BYTES || bytes - SCENE_HEADER_BYTES < info_bytes)
+		return false;
+	static const char key[] = "title: ";
+	const char *const info = (const char *)data + SCENE_HEADER_BYTES;
+	for (uint32_t at = 0; at < info_bytes;) {
+		const char *const line = info + at;
+		const char *const end = memchr(line, '\n', info_bytes - at);
+		const uint32_t length = end ? (uint32_t)(end - line) : info_bytes - at;
+		if (length > sizeof key - 1 && memcmp(line, key, sizeof key - 1) == 0) {
+			snprintf(title, title_bytes, "%.*s", (int)(length - (sizeof key - 1)), line + sizeof key - 1);
+			return true;
+		}
+		at += length + 1;
+	}
+	return false;
+}
+
 bool scene_parse(const uint8_t *data, uint32_t bytes, Scene *scene, char reason[SCENE_REASON_BYTES])
 {
 	memset(scene, 0, sizeof *scene);
@@ -164,12 +186,14 @@ bool scene_parse(const uint8_t *data, uint32_t bytes, Scene *scene, char reason[
 		return false;
 	}
 	if (memcmp(data, "XSPL", 4) != 0) {
-		snprintf(reason, SCENE_REASON_BYTES, "wrong magic %02X %02X %02X %02X", data[0], data[1], data[2], data[3]);
+		snprintf(reason, SCENE_REASON_BYTES, "it isn't a Scene file: its magic is %02X %02X %02X %02X", data[0],
+			data[1], data[2], data[3]);
 		return false;
 	}
 	const uint32_t version = u32_at(data, HEADER_VERSION);
 	if (version != VERSION) {
-		snprintf(reason, SCENE_REASON_BYTES, "version %u, expected %u", (unsigned)version, (unsigned)VERSION);
+		snprintf(reason, SCENE_REASON_BYTES, "its layout is version %u, and XenoSplat reads version %u",
+			(unsigned)version, (unsigned)VERSION);
 		return false;
 	}
 	const uint32_t splat_count = u32_at(data, HEADER_SPLAT_COUNT);
@@ -181,11 +205,6 @@ bool scene_parse(const uint8_t *data, uint32_t bytes, Scene *scene, char reason[
 			(unsigned)chunk_size, (unsigned)chunk_count);
 		return false;
 	}
-	if (splat_count > SCENE_MAX_SPLATS) {
-		snprintf(reason, SCENE_REASON_BYTES, "%u Splats, more than the %u the title takes", (unsigned)splat_count,
-			(unsigned)SCENE_MAX_SPLATS);
-		return false;
-	}
 	const uint32_t info_bytes = u32_at(data, HEADER_INFO_BYTES);
 	if (!check_info(data, bytes, info_bytes, reason))
 		return false;
@@ -193,7 +212,8 @@ bool scene_parse(const uint8_t *data, uint32_t bytes, Scene *scene, char reason[
 	scene->chunk_count = chunk_count;
 	const uint64_t expected = splats_offset(scene) + (uint64_t)splat_count * SCENE_SPLAT_BYTES;
 	if (bytes != expected) {
-		snprintf(reason, SCENE_REASON_BYTES, "%u bytes, the header says %llu", (unsigned)bytes,
+		snprintf(reason, SCENE_REASON_BYTES, "%s: %u bytes, the header says %llu",
+			bytes < expected ? "it's cut short" : "it's longer than its header says", (unsigned)bytes,
 			(unsigned long long)expected);
 		return false;
 	}

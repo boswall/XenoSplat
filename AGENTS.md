@@ -7,10 +7,10 @@ xsdk and its toolchain are set up on this machine.
 
 - `viewer/`: the xsdk titles. The drawing core (`core.h`, the `splat_core` library) loads a Scene, culls chunks and
   depth-sorts splats on the CPU, has the GPU project each splat and draw instanced quads with a Gaussian pixel shader
-  and alpha blending, and tears the Scene down. The screens (`screens.h`: the browser, flying) take the pad and the
-  time from their caller. Two titles are built from them: the Viewer, XenoSplat (`viewer/app/`, `default.xex`), which
-  holds no checks; and the Check title (`viewer/check/`, `splat_check.xex`), which holds every check, the Benchmark,
-  the scripted screens run and the `VIEWER_BREAK` breaks.
+  and alpha blending, and tears the Scene down. The screens (`screens.h`: the browser, loading on a worker thread
+  (`load.h`), flying, the pause menu) take the pad and the time from their caller. Two titles are built from them: the
+  Viewer, XenoSplat (`viewer/app/`, `default.xex`), which holds no checks; and the Check title (`viewer/check/`,
+  `splat_check.xex`), which holds every check, the Benchmark, the scripted screens run and the `VIEWER_BREAK` breaks.
 - `converter/`: runs on Fedora. Turns `.ply`/`.splat` into a console format: quantised, chunked, with LOD, **written
   big-endian**.
 - `assets/`: small test scenes only (`assets/test/`). Keep large datasets out of git.

@@ -98,45 +98,152 @@ void core_close(Core *core)
 	xsdk_shader_free(&core->vertex);
 }
 
-// Words a load failure as error, frees what the load took, and returns false for the caller to return.
-static bool load_failed(
-	CoreScene *scene, const char *what, const char *reason, NTSTATUS status, char error[CORE_ERROR_BYTES])
+// The memory cap and what every CoreScene counted against it takes now, read and written with atomics: a load reads
+// on one thread while the drawing thread uploads or tears down another.
+static uint32_t memory_cap;
+static uint32_t memory_in_use;
+
+void core_cap_memory(uint32_t bytes)
 {
-	snprintf(error, CORE_ERROR_BYTES, "%s: %s: 0x%08X", what, reason, (unsigned)status);
+	__atomic_store_n(&memory_cap, bytes, __ATOMIC_RELEASE);
+}
+
+uint32_t core_memory_in_use(void)
+{
+	return __atomic_load_n(&memory_in_use, __ATOMIC_ACQUIRE);
+}
+
+// Counts bytes the Scene has taken against the cap: false, with nothing counted, if they would pass it.
+static bool count_memory(CoreScene *scene, uint32_t bytes)
+{
+	const uint32_t cap = __atomic_load_n(&memory_cap, __ATOMIC_ACQUIRE);
+	const uint32_t in_use = __atomic_add_fetch(&memory_in_use, bytes, __ATOMIC_ACQ_REL);
+	if (cap && (in_use > cap || in_use < bytes)) {
+		__atomic_sub_fetch(&memory_in_use, bytes, __ATOMIC_ACQ_REL);
+		return false;
+	}
+	scene->counted_bytes += bytes;
+	return true;
+}
+
+// Fills failure, frees what the load took, and returns false for the caller to return.
+static bool load_failed(CoreScene *scene, NTSTATUS status, const char *reason, CoreFailure *failure)
+{
+	failure->status = status;
+	snprintf(failure->reason, sizeof failure->reason, "%s", reason);
 	core_unload(scene);
 	return false;
 }
 
-// The Draw records into CPU memory, in the Scene file's order, and the corners into GPU memory, which takes volatile
-// 32-bit stores (xsdk docs/PITFALLS.md), with room after them for the two instance buffers; then the sort's workers.
-static bool upload(CoreScene *scene, char error[CORE_ERROR_BYTES])
+// A failure for memory: what couldn't be had, logged with its status as every failed call is.
+static bool memory_failed(CoreScene *scene, const char *what, uint64_t bytes, CoreFailure *failure)
+{
+	xsdk_log_write("splat: %s for %s, %llu bytes, couldn't be had: 0x%08X", what, scene->name,
+		(unsigned long long)bytes, (unsigned)STATUS_NO_MEMORY);
+	return load_failed(scene, STATUS_NO_MEMORY, "there isn't the memory for it", failure);
+}
+
+// What files_read_reporting reports, passed on to the load's progress: the bytes read, and the title as soon as the
+// Scene info is in.
+static void report_read(void *context, const uint8_t *data, uint32_t read, uint32_t total)
+{
+	CoreProgress *const progress = context;
+	__atomic_store_n(&progress->file_bytes, total, __ATOMIC_RELEASE);
+	__atomic_store_n(&progress->bytes_read, read, __ATOMIC_RELEASE);
+	if (!__atomic_load_n(&progress->titled, __ATOMIC_ACQUIRE) &&
+		scene_title(data, read, progress->title, sizeof progress->title))
+		__atomic_store_n(&progress->titled, 1, __ATOMIC_RELEASE);
+}
+
+// The Draw records, in the Scene file's order, 16-byte aligned for the sort's vector loads.
+static bool expand(CoreScene *scene, CoreProgress *progress, CoreFailure *failure)
 {
 	const uint32_t splat_count = scene->scene.splat_count;
-	// At least one record, so that an empty Scene's records aren't NULL; aligned_alloc takes a multiple of 16 bytes.
-	const uint32_t records_bytes = (splat_count ? splat_count : 1) * DRAW_RECORD_BYTES;
-	char reason[64];
-	scene->records = aligned_alloc(16, records_bytes);
-	if (!scene->records) {
-		snprintf(reason, sizeof reason, "aligned_alloc of %u bytes failed", (unsigned)records_bytes);
-		return load_failed(scene, "the Draw records made", reason, STATUS_NO_MEMORY, error);
-	}
+	if (progress)
+		__atomic_store_n(&progress->splat_count, splat_count, __ATOMIC_RELEASE);
+	// The records, then the instance buffers twice over, must fit the address space.
+	const uint64_t records_bytes = (uint64_t)splat_count * DRAW_RECORD_BYTES;
+	if (records_bytes * (1 + SORT_BUFFERS) > UINT32_MAX - (1u << 20))
+		return memory_failed(scene, "the Draw records", records_bytes, failure);
+	if (!count_memory(scene, (uint32_t)records_bytes))
+		return memory_failed(scene, "the Draw records, under the memory cap,", records_bytes, failure);
+	scene->records = aligned_alloc(16, (size_t)records_bytes);
+	if (!scene->records)
+		return memory_failed(scene, "aligned_alloc of the Draw records", records_bytes, failure);
 #ifdef VIEWER_BREAK_RELOAD
 	// Broken on purpose: every load after a run's first leaves its Draw records zero, as if a teardown had freed them
 	// under a load that still used them; the reload check's pixels fail.
 	static uint32_t loads;
-	if (loads++ > 0)
-		memset(scene->records, 0, records_bytes);
-	else
+	if (loads++ > 0) {
+		memset(scene->records, 0, (size_t)records_bytes);
+		return true;
+	}
 #endif
-		for (uint32_t s = 0; s < splat_count; s++)
-			scene_draw_record(&scene->scene, s, scene->records + s * DRAW_RECORD_WORDS);
+	enum { REPORT_SPLATS = 4096 };
+	for (uint32_t s = 0; s < splat_count; s++) {
+		scene_draw_record(&scene->scene, s, scene->records + (size_t)s * DRAW_RECORD_WORDS);
+		if (progress && (s + 1) % REPORT_SPLATS == 0)
+			__atomic_store_n(&progress->splats_expanded, s + 1, __ATOMIC_RELEASE);
+	}
+	if (progress)
+		__atomic_store_n(&progress->splats_expanded, splat_count, __ATOMIC_RELEASE);
+	const uint32_t chunk_count = scene->scene.chunk_count;
+	scene->boxes = malloc((size_t)chunk_count * sizeof *scene->boxes);
+	if (!scene->boxes)
+		return memory_failed(scene, "the Chunks' boxes", (uint64_t)chunk_count * sizeof *scene->boxes, failure);
+	for (uint32_t c = 0; c < chunk_count; c++)
+		scene_chunk_box(&scene->scene, c, scene->boxes[c].min, scene->boxes[c].max);
+	return true;
+}
+
+bool core_read(CoreScene *scene, const char *name, CoreProgress *progress, CoreFailure *failure)
+{
+	*failure = (CoreFailure){ .status = STATUS_SUCCESS };
+	if (scene->stuck || scene->loaded) {
+		failure->status = STATUS_UNSUCCESSFUL;
+		snprintf(failure->reason, sizeof failure->reason, "%s",
+			scene->stuck ? "the last Scene's teardown couldn't finish" : "a Scene is loaded already");
+		return false;
+	}
+	memset(scene, 0, sizeof *scene);
+	// Loaded from here on, so that a failure part way tears down what it took; until core_upload, that makes no GPU
+	// call, as nothing on the GPU is held.
+	scene->loaded = true;
+	snprintf(scene->name, sizeof scene->name, "%s", name);
+	uint32_t bytes;
+	// No limit but memory and a file's size: one byte less than the most, as the read takes one more.
+	const NTSTATUS status = files_read_reporting(scene->name, UINT32_MAX - 1, &scene->data, &bytes,
+		progress ? report_read : NULL, progress);
+	if (!NT_SUCCESS(status))
+		return load_failed(scene, status, files_read_failure(status), failure);
+	if (!count_memory(scene, bytes))
+		return memory_failed(scene, "the file, under the memory cap,", bytes, failure);
+	char reason[SCENE_REASON_BYTES];
+	if (!scene_parse(scene->data, bytes, &scene->scene, reason))
+		return load_failed(scene, CORE_FILE_CORRUPT, reason, failure);
+	xsdk_log_write("splat: %s: %u Splats in %u Chunks", scene->name, (unsigned)scene->scene.splat_count,
+		(unsigned)scene->scene.chunk_count);
+	const uint8_t *const background = scene->scene.background;
+	scene->background_argb =
+		0xFF000000u | (uint32_t)background[0] << 16 | (uint32_t)background[1] << 8 | background[2];
+	scene->speed = scene_reach(&scene->scene) / crossing_seconds;
+	return expand(scene, progress, failure);
+}
+
+// The corners into GPU memory, which takes volatile 32-bit stores (xsdk docs/PITFALLS.md), with room after them for
+// the two instance buffers; the quads' indices; then the sort's workers.
+bool core_upload(CoreScene *scene, CoreFailure *failure)
+{
+	*failure = (CoreFailure){ .status = STATUS_SUCCESS };
+	const uint32_t splat_count = scene->scene.splat_count;
+	const uint32_t records_bytes = splat_count * DRAW_RECORD_BYTES;
 	const uint32_t buffer_bytes = (records_bytes + BUFFER_ALIGN - 1) / BUFFER_ALIGN * BUFFER_ALIGN;
 	const uint32_t bytes = RECORDS_OFFSET + SORT_BUFFERS * buffer_bytes;
+	if (!count_memory(scene, bytes))
+		return memory_failed(scene, "the instance buffers, under the memory cap,", bytes, failure);
 	scene->memory = xsdk_gpu_alloc(bytes);
-	if (!scene->memory) {
-		snprintf(reason, sizeof reason, "xsdk_gpu_alloc of %u bytes failed", (unsigned)bytes);
-		return load_failed(scene, "the instance buffers made", reason, STATUS_NO_MEMORY, error);
-	}
+	if (!scene->memory)
+		return memory_failed(scene, "xsdk_gpu_alloc of the instance buffers", bytes, failure);
 	static const float corners[CORNERS][2] = { { -1, -1 }, { 1, -1 }, { 1, 1 }, { -1, 1 } };
 	uint32_t words[CORNERS_BYTES / 4];
 	memcpy(words, corners, sizeof corners);
@@ -145,60 +252,49 @@ static bool upload(CoreScene *scene, char error[CORE_ERROR_BYTES])
 	xsdk_gpu_invalidate(xsdk_gpu_address(scene->memory), CORNERS_BYTES);
 	static const uint32_t quad[QUAD_INDICES] = { 0, 1, 2, 0, 2, 3 };
 	const uint32_t index_bytes = xsdk_gpu_repeated_index_bytes(quad, QUAD_INDICES, 0);
+	if (!count_memory(scene, index_bytes))
+		return memory_failed(scene, "the quads' indices, under the memory cap,", index_bytes, failure);
 	scene->indices = xsdk_gpu_alloc(index_bytes);
-	if (!scene->indices) {
-		snprintf(reason, sizeof reason, "xsdk_gpu_alloc of %u bytes failed", (unsigned)index_bytes);
-		return load_failed(scene, "the quads' indices made", reason, STATUS_NO_MEMORY, error);
-	}
+	if (!scene->indices)
+		return memory_failed(scene, "xsdk_gpu_alloc of the quads' indices", index_bytes, failure);
 	xsdk_gpu_repeat_indices(&scene->quad_indices, scene->indices, quad, QUAD_INDICES, 0);
 	xsdk_gpu_invalidate(xsdk_gpu_address(scene->indices), index_bytes);
 	for (uint32_t b = 0; b < SORT_BUFFERS; b++)
 		scene->buffers[b] = scene->memory + (RECORDS_OFFSET + b * buffer_bytes) / 4;
 	scene->splat_count = splat_count;
-	const uint32_t chunk_count = scene->scene.chunk_count;
-	scene->boxes = malloc((chunk_count ? chunk_count : 1) * sizeof *scene->boxes);
-	if (!scene->boxes) {
-		snprintf(reason, sizeof reason, "malloc of boxes for %u Chunks failed", (unsigned)chunk_count);
-		return load_failed(scene, "the Chunks' boxes made", reason, STATUS_NO_MEMORY, error);
-	}
-	for (uint32_t c = 0; c < chunk_count; c++)
-		scene_chunk_box(&scene->scene, c, scene->boxes[c].min, scene->boxes[c].max);
-	const NTSTATUS status = sorter_open(&scene->sorter, scene->records, splat_count, scene->boxes, chunk_count,
-		scene->scene.chunk_size, scene->buffers);
+	const NTSTATUS status = sorter_open(&scene->sorter, scene->records, splat_count, scene->boxes,
+		scene->scene.chunk_count, scene->scene.chunk_size, scene->buffers);
 	if (!NT_SUCCESS(status))
-		return load_failed(scene, "the sort started", "its workers or scratch couldn't be had", status, error);
+		return load_failed(scene, status, "the sort's workers or scratch couldn't be had", failure);
 	return true;
 }
 
 bool core_load(CoreScene *scene, const char *name, char error[CORE_ERROR_BYTES])
 {
 	error[0] = '\0';
-	if (scene->stuck || scene->loaded) {
-		snprintf(error, CORE_ERROR_BYTES, "%s loaded: %s: 0x%08X", name,
-			scene->stuck ? "the last Scene's teardown couldn't finish" : "a Scene is loaded already",
-			(unsigned)STATUS_UNSUCCESSFUL);
+	CoreFailure failure;
+	if (core_read(scene, name, NULL, &failure) && core_upload(scene, &failure))
+		return true;
+	snprintf(error, CORE_ERROR_BYTES, "%s loaded: %s: 0x%08X", name, failure.reason, (unsigned)failure.status);
+	return false;
+}
+
+float core_progress_fraction(const CoreProgress *progress)
+{
+	const uint32_t file_bytes = __atomic_load_n(&progress->file_bytes, __ATOMIC_ACQUIRE);
+	const uint32_t splat_count = __atomic_load_n(&progress->splat_count, __ATOMIC_ACQUIRE);
+	const float read = file_bytes ? (float)__atomic_load_n(&progress->bytes_read, __ATOMIC_ACQUIRE) / file_bytes : 0;
+	const float expanded =
+		splat_count ? (float)__atomic_load_n(&progress->splats_expanded, __ATOMIC_ACQUIRE) / splat_count : 0;
+	return 0.5f * read + 0.5f * expanded;
+}
+
+bool core_progress_title(const CoreProgress *progress, char *title, size_t bytes)
+{
+	if (!__atomic_load_n(&progress->titled, __ATOMIC_ACQUIRE))
 		return false;
-	}
-	memset(scene, 0, sizeof *scene);
-	// Loaded from here on, so that a failure part way tears down what it took.
-	scene->loaded = true;
-	snprintf(scene->name, sizeof scene->name, "%s", name);
-	char what[FILES_NAME_BYTES + 16];
-	snprintf(what, sizeof what, "%s loaded", scene->name);
-	uint32_t bytes;
-	const NTSTATUS status = files_read(scene->name, SCENE_MAX_BYTES, &scene->data, &bytes);
-	if (!NT_SUCCESS(status))
-		return load_failed(scene, what, files_read_failure(status), status, error);
-	char reason[SCENE_REASON_BYTES];
-	if (!scene_parse(scene->data, bytes, &scene->scene, reason))
-		return load_failed(scene, what, reason, CORE_FILE_CORRUPT, error);
-	xsdk_log_write("splat: %s: %u Splats in %u Chunks", scene->name, (unsigned)scene->scene.splat_count,
-		(unsigned)scene->scene.chunk_count);
-	const uint8_t *const background = scene->scene.background;
-	scene->background_argb =
-		0xFF000000u | (uint32_t)background[0] << 16 | (uint32_t)background[1] << 8 | background[2];
-	scene->speed = scene_reach(&scene->scene) / crossing_seconds;
-	return upload(scene, error);
+	snprintf(title, bytes, "%s", progress->title);
+	return true;
 }
 
 void core_start_camera(const CoreScene *scene, Camera *camera)
@@ -269,6 +365,8 @@ SortCounts core_unload(CoreScene *scene)
 #endif
 	free(scene->boxes);
 	free(scene->data);
+	// Uncounted even when a stuck GPU keeps its memory: the cap is the Check title's, and a stuck GPU fails its run.
+	__atomic_sub_fetch(&memory_in_use, scene->counted_bytes, __ATOMIC_ACQ_REL);
 	const bool stuck = !gpu_done;
 	memset(scene, 0, sizeof *scene);
 	scene->stuck = stuck;
