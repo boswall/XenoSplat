@@ -1,5 +1,6 @@
 // XenoSplat, the Viewer: it opens on the browser of the Scenes folder beside it, flies through the Scene chosen, and
-// ends on Back in the browser (screens.h). It holds no checks: the Check title (../check) proves what it draws.
+// ends on Back in the browser or Quit in the pause menu (screens.h). It holds no checks: the Check title (../check)
+// proves what it draws.
 //
 // Its log: its start, with the version and build; each load, with the Scene's name, Splat count and time taken; and
 // every failure, with its call and status. Nothing periodic, as a log line on a USB stick costs about 71 ms.
@@ -90,8 +91,7 @@ int main(void)
 					(unsigned)CORE_FRAME_WIDTH, (unsigned)CORE_FRAME_HEIGHT);
 				xsdk_present_close();
 			} else {
-				screens_open(&screens, &core, scenes_folder);
-				ran = run(&screens);
+				ran = NT_SUCCESS(screens_open(&screens, &core, scenes_folder)) && run(&screens);
 				// The Scene's teardown waits for the GPU and stops the sort's workers before freeing.
 				screens_close(&screens);
 				xsdk_present_close();

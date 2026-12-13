@@ -30,10 +30,18 @@ project(splat VERSION 1.0.0 LANGUAGES C)
 #   message     a missing or empty Scenes folder's message drawn in the background's colour (its checks fail)
 #   select      A in the browser loads the entry after the one highlighted (the screens run's pixels fail)
 #   back        Back in the browser doesn't end the screens (the screens run's Back checks fail)
+#   pause       Start while flying goes to the flight, opening no menu (the screens run's pause menu checks fail)
+#   resume      Resume, Start and B in the pause menu return to the Start camera (the three "camera unchanged" fail)
+#   home        Back to the Start camera in the pause menu leaves the camera where it is (its pixels fail)
+#   info        Scene info in the pause menu does nothing (the info page's two checks fail)
+#   open        Open another scene tears the Scene down (B in the browser returns to no flight, so its check fails)
+#   dim         the pause menu's backdrop drawn black (the dimmed frame's check fails)
+#   quit        Quit in the pause menu doesn't end the screens (its check fails)
+#   leak        a Scene's teardown frees neither its buffers nor its Draw records (the swaps' two memory checks fail)
 set(VIEWER_BREAK "" CACHE STRING
 	"Break the drawing core or the Check title on purpose: a list of the breaks above; empty for none")
 set(breaks focal heading quaternion dilation start pitch roll sort follow still fence bench cull reach workers reload
-	layout order message select back)
+	layout order message select back pause resume home info open dim quit leak)
 foreach(break_name IN LISTS VIEWER_BREAK)
 	if(NOT break_name IN_LIST breaks)
 		message(FATAL_ERROR "VIEWER_BREAK=${VIEWER_BREAK}: ${break_name} isn't one of ${breaks}")
@@ -56,7 +64,7 @@ add_custom_target(build_info
 
 # The drawing core: loading a Scene, its sort, its frames and its teardown, for every title built here.
 add_library(splat_core STATIC
-	core.c camera.c cull.c files.c flight.c perf.c scene.c screens.c sort.c wrap.c "${build_info}")
+	backdrop.c core.c camera.c cull.c files.c flight.c perf.c scene.c screens.c sort.c wrap.c "${build_info}")
 add_dependencies(splat_core build_info)
 target_include_directories(splat_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 set_target_properties(splat_core PROPERTIES C_STANDARD 17 C_EXTENSIONS ON)
@@ -67,8 +75,8 @@ foreach(break_name IN LISTS VIEWER_BREAK)
 	string(TOUPPER "${break_name}" break_name)
 	target_compile_definitions(splat_core PUBLIC VIEWER_BREAK_${break_name})
 endforeach()
-# Writes splat_core_shaders.h, with splat_vert and splat_frag, for core.c alone.
-xsdk_add_shaders(splat_core splat.vert splat.frag)
+# Writes splat_core_shaders.h: splat_vert and splat_frag for core.c, backdrop_vert and backdrop_frag for backdrop.c.
+xsdk_add_shaders(splat_core splat.vert splat.frag backdrop.vert backdrop.frag)
 
 # The Viewer, XenoSplat: default.xex, which the dashboard shows as XenoSplat, with its own title ID ("XSPL") and the
 # version above (major.minor.build.qfe).

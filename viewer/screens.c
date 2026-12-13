@@ -30,13 +30,23 @@ static const double max_step = 0.1;
 
 static const char heading[] = "XenoSplat " XENOSPLAT_VERSION;
 
-void screens_open(Screens *screens, const Core *core, const char *folder)
+// The pause menu's entries as it shows them, in ScreensMenuEntry's order.
+static const char *const menu_names[SCREENS_MENU_ENTRIES] = {
+	"Resume",
+	"Scene info",
+	"Open another scene",
+	"Back to the Start camera",
+	"Quit",
+};
+
+NTSTATUS screens_open(Screens *screens, const Core *core, const char *folder)
 {
 	memset(screens, 0, sizeof *screens);
 	screens->core = core;
 	// eDRAM holds whatever it held until the first resolve, so the first frame draws nothing over it.
 	screens->cleared_argb = SCREENS_BACKGROUND_ARGB ^ 1;
 	snprintf(screens->folder, sizeof screens->folder, "%s", folder);
+	return backdrop_open(&screens->backdrop);
 }
 
 // Lists the Scenes folder again and highlights its first entry, as each entry to the browser does.
@@ -68,6 +78,23 @@ static int32_t step_held(const INPUT_GAMEPAD *pad)
 	return 0;
 }
 
+// The step to take this frame for the step the pad holds: the step once when it's first held, then again after the
+// first delay, then at the repeat's pace; 0 otherwise.
+static int32_t repeat_step(Screens *screens, int32_t step, double now)
+{
+	if (step != screens->held_step) {
+		screens->held_step = step;
+		screens->next_repeat = now + first_repeat;
+		return step;
+	}
+	if (!step || now < screens->next_repeat)
+		return 0;
+	screens->next_repeat += repeat;
+	if (screens->next_repeat < now)
+		screens->next_repeat = now + repeat;
+	return step;
+}
+
 // Moves the highlight by step entries, stopping at either end, and scrolls the list to keep it shown.
 static void move(Screens *screens, int32_t step)
 {
@@ -96,9 +123,8 @@ static bool load(Screens *screens, uint32_t entry)
 		xsdk_log_write("splat: %s", error);
 		return false;
 	}
-	Camera start;
-	core_start_camera(&screens->scene, &start);
-	flight_begin(&screens->flight, &start, screens->scene.speed);
+	core_start_camera(&screens->scene, &screens->start);
+	flight_begin(&screens->flight, &screens->start, screens->scene.speed);
 	screens->screen = SCREEN_FLYING;
 	return true;
 }
@@ -126,28 +152,97 @@ static ScreensEvents update_browser(Screens *screens, const INPUT_GAMEPAD *pad, 
 		events.loaded = load(screens, entry);
 		return events;
 	}
-	const int32_t step = step_held(pad);
-	if (step != screens->held_step) {
-		screens->held_step = step;
-		screens->next_repeat = now + first_repeat;
+	const int32_t step = repeat_step(screens, step_held(pad), now);
+	if (step)
 		move(screens, step);
-	} else if (step && now >= screens->next_repeat) {
-		screens->next_repeat += repeat;
-		if (screens->next_repeat < now)
-			screens->next_repeat = now + repeat;
-		move(screens, step);
-	}
 	return events;
+}
+
+static void open_menu(Screens *screens)
+{
+	screens->screen = SCREEN_MENU;
+	screens->menu_highlighted = SCREENS_MENU_RESUME;
+	screens->held_step = 0;
+	screens->kept = false;
 }
 
 static void update_flying(Screens *screens, const INPUT_GAMEPAD *pad, uint16_t pressed, float step)
 {
-	// Until the pause menu comes, B goes back to the browser, from which Back ends the screens.
-	if (pressed & INPUT_GAMEPAD_B) {
-		enter_browser(screens);
+#ifdef VIEWER_BREAK_PAUSE
+	// Broken on purpose: Start goes to the flight, which returns to the Start camera, and no menu opens.
+	const uint16_t menu_button = 0;
+#else
+	const uint16_t menu_button = INPUT_GAMEPAD_START;
+#endif
+	if (pressed & menu_button) {
+		open_menu(screens);
 		return;
 	}
-	flight_update(&screens->flight, pad, step);
+	// Start belongs to the menu here, not to the flight's own return to the Start camera.
+	INPUT_GAMEPAD flown = *pad;
+	flown.buttons &= (uint16_t)~menu_button;
+	flight_update(&screens->flight, &flown, step);
+}
+
+// Back to the flight from the menu, the camera where it was.
+static void resume(Screens *screens)
+{
+#ifdef VIEWER_BREAK_RESUME
+	// Broken on purpose: resuming starts the flight again from the Start camera.
+	flight_begin(&screens->flight, &screens->start, screens->scene.speed);
+#endif
+	screens->screen = SCREEN_FLYING;
+}
+
+static ScreensEvents update_menu(Screens *screens, const INPUT_GAMEPAD *pad, uint16_t pressed, double now)
+{
+	ScreensEvents events = { 0 };
+	if (pressed & (INPUT_GAMEPAD_B | INPUT_GAMEPAD_START)) {
+		resume(screens);
+		return events;
+	}
+	if (pressed & INPUT_GAMEPAD_A) {
+		switch ((ScreensMenuEntry)screens->menu_highlighted) {
+		case SCREENS_MENU_RESUME:
+			resume(screens);
+			break;
+		case SCREENS_MENU_INFO:
+#ifndef VIEWER_BREAK_INFO
+			screens->screen = SCREEN_INFO;
+#endif
+			break;
+		case SCREENS_MENU_OPEN:
+#ifdef VIEWER_BREAK_OPEN
+			// Broken on purpose: the Scene is torn down on the way to the browser, so B there has no flight to go back
+			// to.
+			sort_counts_add(&screens->sorts, core_unload(&screens->scene));
+#endif
+			enter_browser(screens);
+			break;
+		case SCREENS_MENU_START_CAMERA:
+#ifndef VIEWER_BREAK_HOME
+			flight_begin(&screens->flight, &screens->start, screens->scene.speed);
+#endif
+			screens->screen = SCREEN_FLYING;
+			break;
+		case SCREENS_MENU_QUIT:
+#ifndef VIEWER_BREAK_QUIT
+			events.ended = true;
+#endif
+			break;
+		case SCREENS_MENU_ENTRIES:
+			break;
+		}
+		return events;
+	}
+	// The menu moves an entry at a time: a shoulder's page reaches its end.
+	const int32_t step = repeat_step(screens, step_held(pad), now);
+	if (step) {
+		int32_t at = (int32_t)screens->menu_highlighted + step;
+		at = at < 0 ? 0 : at >= SCREENS_MENU_ENTRIES ? SCREENS_MENU_ENTRIES - 1 : at;
+		screens->menu_highlighted = (uint32_t)at;
+	}
+	return events;
 }
 
 ScreensEvents screens_update(Screens *screens, const ScreensInput *input)
@@ -165,10 +260,21 @@ ScreensEvents screens_update(Screens *screens, const ScreensInput *input)
 	screens->last_seconds = input->seconds;
 	step = step < 0.0 ? 0.0 : step > max_step ? max_step : step;
 	ScreensEvents events = { 0 };
-	if (screens->screen == SCREEN_BROWSER)
+	switch (screens->screen) {
+	case SCREEN_BROWSER:
 		events = update_browser(screens, &input->pad, pressed, input->seconds);
-	else
+		break;
+	case SCREEN_FLYING:
 		update_flying(screens, &input->pad, pressed, (float)step);
+		break;
+	case SCREEN_MENU:
+		events = update_menu(screens, &input->pad, pressed, input->seconds);
+		break;
+	case SCREEN_INFO:
+		if (pressed & INPUT_GAMEPAD_B)
+			screens->screen = SCREEN_MENU;
+		break;
+	}
 	if (screens->screen == SCREEN_FLYING) {
 		flight_camera(&screens->flight, &screens->camera);
 		// Pitch stops short of straight up and down, so the camera can always be drawn from; if it couldn't, the last
@@ -242,12 +348,50 @@ static void draw_browser(const Screens *screens)
 		screens->scene.loaded ? "A open   B back to the Scene   Back quit" : "A open   Back quit");
 }
 
+// A row of the menu: a marker if it's highlighted.
+static void draw_menu_entry(const char *name, bool highlighted, int32_t y)
+{
+	char row[COLUMNS + 1];
+	snprintf(row, sizeof row, "%s%s", highlighted ? "> " : "  ", name);
+	xsdk_text_draw(SCREENS_SAFE_LEFT, y, SCREENS_SCALE, highlighted ? SCREENS_HIGHLIGHT_ARGB : SCREENS_TEXT_ARGB, row);
+}
+
+// The pause menu or the info page, over the flight's last frame dimmed. The menu's first frame keeps the flight's
+// frame, drawn once more from the same camera, before drawing over it.
+static void draw_paused(Screens *screens, bool exact)
+{
+	if (!screens->kept) {
+		SortTaken taken;
+		core_draw(screens->core, &screens->scene, &screens->camera, screens->constants, exact, &taken);
+		backdrop_keep(&screens->backdrop, screens->cleared_argb);
+		screens->kept = true;
+	}
+	backdrop_draw(&screens->backdrop);
+	if (screens->screen == SCREEN_MENU) {
+		xsdk_text_draw(SCREENS_SAFE_LEFT, HEADING_TOP, SCREENS_SCALE, SCREENS_TEXT_ARGB, "Paused");
+		for (uint32_t entry = 0; entry < SCREENS_MENU_ENTRIES; entry++)
+			draw_menu_entry(menu_names[entry], entry == screens->menu_highlighted,
+				SCREENS_LIST_TOP + (int32_t)entry * SCREENS_ROW);
+		xsdk_text_draw(SCREENS_SAFE_LEFT, HINT_TOP, SCREENS_SCALE, SCREENS_HINT_ARGB, "A choose   B resume");
+		return;
+	}
+	// Until the Scene info reaches the Viewer (ticket 06), the info page names the file alone.
+	xsdk_text_draw(SCREENS_SAFE_LEFT, HEADING_TOP, SCREENS_SCALE, SCREENS_TEXT_ARGB, "Scene info");
+	char text[MESSAGE_BYTES];
+	snprintf(text, sizeof text, "%s. Its Scene info isn't shown in this version.", screens->scene.name);
+	char lines[MESSAGE_BYTES + MESSAGE_BYTES / COLUMNS + 1];
+	wrap(text, COLUMNS, lines, sizeof lines);
+	xsdk_text_draw(SCREENS_SAFE_LEFT, SCREENS_LIST_TOP, SCREENS_SCALE, SCREENS_TEXT_ARGB, lines);
+	xsdk_text_draw(SCREENS_SAFE_LEFT, HINT_TOP, SCREENS_SCALE, SCREENS_HINT_ARGB, "B back");
+}
+
 void screens_draw(Screens *screens, bool exact)
 {
 	// The frame's eDRAM was cleared for the screen shown last frame. Drawing another screen over that would show it on
-	// the wrong background for a frame, so this frame stays that colour alone.
-	const uint32_t background = screens->screen == SCREEN_FLYING ? screens->scene.background_argb :
-																	SCREENS_BACKGROUND_ARGB;
+	// the wrong background for a frame, so this frame stays that colour alone. The menu and info page cover the frame
+	// with the flight's, so they share its background.
+	const uint32_t background =
+		screens->screen == SCREEN_BROWSER ? SCREENS_BACKGROUND_ARGB : screens->scene.background_argb;
 	if (background != screens->cleared_argb) {
 		xsdk_gpu_set_target(CORE_FRAME_WIDTH, CORE_FRAME_HEIGHT);
 		screens->cleared_argb = background;
@@ -255,6 +399,10 @@ void screens_draw(Screens *screens, bool exact)
 	}
 	if (screens->screen == SCREEN_BROWSER) {
 		draw_browser(screens);
+		return;
+	}
+	if (screens->screen != SCREEN_FLYING) {
+		draw_paused(screens, exact);
 		return;
 	}
 	SortTaken taken;
@@ -270,6 +418,7 @@ SortCounts screens_close(Screens *screens)
 {
 	sort_counts_add(&screens->sorts, core_unload(&screens->scene));
 	files_list_free(&screens->list);
+	backdrop_close(&screens->backdrop);
 	return screens->sorts;
 }
 

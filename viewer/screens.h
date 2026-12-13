@@ -1,11 +1,15 @@
-// The Viewer's screens: the browser of the Scenes folder, and flying through the Scene chosen from it. Each frame
-// screens_update takes the pad and the time from its caller, and does what they ask (moving through the list, loading
-// a Scene, flying); screens_draw then draws the frame. The screens never read a controller or a clock themselves: the
-// Viewer passes the real ones, and the Check title a script and a clock it steps.
+// The Viewer's screens: the browser of the Scenes folder, flying through the Scene chosen from it, the pause menu and
+// the info page. Each frame screens_update takes the pad and the time from its caller, and does what they ask (moving
+// through a list, loading a Scene, flying); screens_draw then draws the frame. The screens never read a controller or
+// a clock themselves: the Viewer passes the real ones, and the Check title a script and a clock it steps.
 //
-// Buttons: in the browser, A loads the highlighted Scene, B goes back to the flight if one is loaded, Back ends the
-// screens, the D-pad or left stick moves one entry and the shoulder buttons a page. Flying, the pad flies as flight.h
-// says, and B goes back to the browser (until the pause menu comes); Back doesn't end the screens.
+// Buttons:
+// - Browser: A loads the highlighted Scene, tearing down the one loaded; B goes back to the flight, if a Scene is
+//   loaded; Back ends the screens; the D-pad or left stick moves one entry, the shoulder buttons a page.
+// - Flying: Start opens the pause menu; the sticks, triggers and left stick click fly as flight.h says.
+// - Pause menu, over the flight's last frame, kept and dimmed, with the sort's workers idle: A chooses the entry
+//   highlighted (ScreensMenuEntry); B or Start resumes; the D-pad or left stick moves one entry.
+// - Info page: B goes back to the pause menu.
 //
 // Every call is the drawing thread's: loading makes GPU calls, and the GPU layer holds no locks.
 #ifndef SPLAT_SCREENS_H
@@ -15,6 +19,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "backdrop.h"
 #include "core.h"
 #include "files.h"
 #include "flight.h"
@@ -49,7 +54,7 @@ typedef struct {
 
 // What a frame's update did, for its caller to log or act on.
 typedef struct {
-	// Back in the browser: the screens have ended, and the caller stops calling them.
+	// Back in the browser, or Quit in the pause menu: the screens have ended, and the caller stops calling them.
 	bool ended;
 	// A Scene was loaded this frame: screens_scene gives it.
 	bool loaded;
@@ -58,7 +63,19 @@ typedef struct {
 typedef enum {
 	SCREEN_BROWSER,
 	SCREEN_FLYING,
+	SCREEN_MENU,
+	SCREEN_INFO,
 } Screen;
+
+// The pause menu's entries, top to bottom; Resume is highlighted each time it opens.
+typedef enum {
+	SCREENS_MENU_RESUME,
+	SCREENS_MENU_INFO,
+	SCREENS_MENU_OPEN,
+	SCREENS_MENU_START_CAMERA,
+	SCREENS_MENU_QUIT,
+	SCREENS_MENU_ENTRIES,
+} ScreensMenuEntry;
 
 typedef struct {
 	const Core *core;
@@ -70,11 +87,14 @@ typedef struct {
 	NTSTATUS list_status;
 	uint32_t highlighted;
 	uint32_t first_shown;
-	// The direction held to move through the list, -1, 0 or 1 entries or pages, and when it next moves again.
+	// The pause menu's entry highlighted.
+	uint32_t menu_highlighted;
+	// The direction held to move through a list, -1, 0 or 1 entries or pages, and when it next moves again.
 	int32_t held_step;
 	double next_repeat;
-	// The Scene loaded, if any, and the flight through it.
+	// The Scene loaded, if any, and the flight through it from its Start camera.
 	CoreScene scene;
+	Camera start;
 	// What the sorts of every Scene torn down so far did.
 	SortCounts sorts;
 	Flight flight;
@@ -85,11 +105,16 @@ typedef struct {
 	bool started;
 	// The colour the last resolve cleared eDRAM to, which this frame is drawn over.
 	uint32_t cleared_argb;
+	// The flight's last frame, under the pause menu and the info page, and whether it's been kept since the menu
+	// opened.
+	Backdrop backdrop;
+	bool kept;
 } Screens;
 
 // Opens the browser on the Scenes folder, folder (relative to the title's), its first Scene file highlighted. The core
-// is open and stays so until screens_close.
-void screens_open(Screens *screens, const Core *core, const char *folder);
+// and text are open and stay so until screens_close. A failure is logged with its call and status; screens_close is
+// still called.
+NTSTATUS screens_open(Screens *screens, const Core *core, const char *folder);
 // One frame's update from the pad and the time.
 ScreensEvents screens_update(Screens *screens, const ScreensInput *input);
 // Draws the frame into the render target, after xsdk_present_begin; the caller resolves it, clearing to
@@ -99,7 +124,8 @@ ScreensEvents screens_update(Screens *screens, const ScreensInput *input);
 void screens_draw(Screens *screens, bool exact);
 // The colour the frame's resolve clears to for the next frame: the screen's drawn this frame.
 uint32_t screens_background(const Screens *screens);
-// Tears down the Scene loaded, if any, and frees the list. Gives what the sorts of every Scene loaded did.
+// Tears down the Scene loaded, if any, and frees the list and the backdrop. Gives what the sorts of every Scene loaded
+// did.
 SortCounts screens_close(Screens *screens);
 
 // What the screens show, for the Check title: the browser's list, the message the browser shows in place of an empty

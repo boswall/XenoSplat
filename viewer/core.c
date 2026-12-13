@@ -255,6 +255,10 @@ SortCounts core_unload(CoreScene *scene)
 		scene->stuck = true;
 		return counts;
 	}
+#ifdef VIEWER_BREAK_LEAK
+	// Broken on purpose: the Scene's buffers and Draw records are never freed.
+	(void)gpu_done;
+#else
 	if (gpu_done) {
 		if (scene->memory)
 			xsdk_gpu_free(scene->memory);
@@ -262,6 +266,7 @@ SortCounts core_unload(CoreScene *scene)
 			xsdk_gpu_free(scene->indices);
 	}
 	free(scene->records);
+#endif
 	free(scene->boxes);
 	free(scene->data);
 	const bool stuck = !gpu_done;

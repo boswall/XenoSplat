@@ -15,9 +15,20 @@ int finish(int status);
 // Checks each expected pixel of the frame the GPU has been asked to resolve to address, each check named for the
 // Scene file, led by when. Returns whether it could look.
 bool check_pixels(const ExpectedPixels *pixels, const char *scene_name, uint32_t address, const char *when);
+// Row y of the frame the GPU has been asked to resolve to address: its left end's colour as 0xRRGGBB into left_rgb,
+// and how many of its pixels are argb's colour into count. False, with the failure logged, if it can't be read.
+bool row_pixels(uint32_t address, uint32_t y, uint32_t argb, uint32_t *left_rgb, uint32_t *count);
 // Checks that the frame the GPU has been asked to resolve to address holds background_argb at the left end of row y,
 // and some pixels of text_argb along it, as text drawn across that row leaves: one check named name. Returns whether
 // it could look.
 bool check_text_row(uint32_t address, uint32_t y, uint32_t background_argb, uint32_t text_argb, const char *name);
+
+// The FNV-1a hash of every pixel of the frame the GPU has been asked to resolve to address, into hash: two frames
+// drawn alike hash alike. False, with the failure logged, if the frame can't be read.
+bool frame_hash(uint32_t address, uint32_t *hash);
+// Checks the expected pixel at index, each channel scaled by scale, against the frame resolved to address, within the
+// file's tolerance and one more for rounding: one check named name. Returns whether it could look.
+bool check_scaled_pixel(
+	const ExpectedPixels *pixels, uint32_t index, float scale, uint32_t address, const char *name);
 
 #endif

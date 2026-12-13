@@ -57,17 +57,26 @@ static uint32_t frame_rgb(uint32_t pixel)
 	return __builtin_bswap32(pixel) & 0xFFFFFF;
 }
 
-bool check_text_row(uint32_t address, uint32_t y, uint32_t background_argb, uint32_t text_argb, const char *name)
+bool row_pixels(uint32_t address, uint32_t y, uint32_t argb, uint32_t *left_rgb, uint32_t *count)
 {
 	XsdkTexture frame;
 	if (!open_frame(address, &frame))
 		return false;
 	static uint32_t row[FRAME_WIDTH];
 	xsdk_texture_download_rows(&frame, 0, y, 1, row, sizeof row);
-	const uint32_t background = frame_rgb(row[0]);
-	uint32_t text_pixels = 0;
+	*left_rgb = frame_rgb(row[0]);
+	*count = 0;
 	for (uint32_t x = 0; x < FRAME_WIDTH; x++)
-		text_pixels += frame_rgb(row[x]) == (text_argb & 0xFFFFFF);
+		*count += frame_rgb(row[x]) == (argb & 0xFFFFFF);
+	return true;
+}
+
+bool check_text_row(uint32_t address, uint32_t y, uint32_t background_argb, uint32_t text_argb, const char *name)
+{
+	uint32_t background = 0;
+	uint32_t text_pixels = 0;
+	if (!row_pixels(address, y, text_argb, &background, &text_pixels))
+		return false;
 	const bool passed = background == (background_argb & 0xFFFFFF) && text_pixels > 0;
 	if (!passed)
 		xsdk_log_write("splat: row %u held %06X at its left edge, expected %06X, and %u pixels of text, %06X",
@@ -106,5 +115,43 @@ bool check_pixels(const ExpectedPixels *pixels, const char *scene_name, uint32_t
 			(unsigned)expected.y, (unsigned)expected.rgb);
 		check(name, passed);
 	}
+	return true;
+}
+
+bool frame_hash(uint32_t address, uint32_t *hash)
+{
+	XsdkTexture frame;
+	if (!open_frame(address, &frame))
+		return false;
+	static uint32_t row[FRAME_WIDTH];
+	uint32_t h = 2166136261u;
+	for (uint32_t y = 0; y < FRAME_HEIGHT; y++) {
+		xsdk_texture_download_rows(&frame, 0, y, 1, row, sizeof row);
+		for (uint32_t x = 0; x < FRAME_WIDTH; x++)
+			for (uint32_t shift = 0; shift < 32; shift += 8)
+				h = (h ^ (row[x] >> shift & 0xFF)) * 16777619u;
+	}
+	*hash = h;
+	return true;
+}
+
+bool check_scaled_pixel(
+	const ExpectedPixels *pixels, uint32_t index, float scale, uint32_t address, const char *name)
+{
+	XsdkTexture frame;
+	if (!open_frame(address, &frame))
+		return false;
+	const ExpectedPixel expected = pixels_at(pixels, index);
+	uint32_t scaled = 0;
+	for (uint32_t shift = 0; shift <= 16; shift += 8)
+		scaled |= (uint32_t)((float)(expected.rgb >> shift & 0xFF) * scale + 0.5f) << shift;
+	static uint32_t row[FRAME_WIDTH];
+	xsdk_texture_download_rows(&frame, 0, expected.y, 1, row, sizeof row);
+	const uint32_t actual = frame_rgb(row[expected.x]);
+	const bool passed = within_tolerance(actual, scaled, pixels->tolerance + 1);
+	if (!passed)
+		xsdk_log_write("splat: pixel (%u, %u) held %06X, expected %06X within %u", (unsigned)expected.x,
+			(unsigned)expected.y, (unsigned)actual, (unsigned)scaled, (unsigned)pixels->tolerance + 1);
+	check(name, passed);
 	return true;
 }
