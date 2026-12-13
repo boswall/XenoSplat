@@ -173,11 +173,28 @@ To compare two builds, or a build before and after a change, run each Benchmark 
 `bench.txt` and compare the medians; the p99s show the worst frames, such as the close pass. Two Benchmarks of one
 build agree within a few percent (ticket 13).
 
+## Screens runs
+
+`screens.txt` beside the Check title, whatever it holds, makes a screens run in place of the Scene: the title drives
+the Viewer's screens with scripted presses and a clock it steps 1/60 s a frame (`viewer/check/screens_run.h` lists
+what it needs beside it). It checks the browser on a missing folder (`screens_missing`, which must not exist) and an
+empty one (`screens_empty`, which it makes), then on `scenes/`, holding `grid.xsplat`, `Many.xsplat`,
+`one_splat.xsplat`, `Overlap.XSPLAT`, `one_splat.pixels`, a `notes.txt` and a folder `sub.xsplat`: the list's order,
+moving through it, A loading `one_splat` and its pixels after Start, and Back ending. Delete `screens.txt` after, or
+every later launch is a screens run.
+
+## Viewer runs
+
+The Viewer, `viewer/build/default.xex`, goes in `$X360_SPLAT_DIR` itself, with the Scene files in
+`$X360_SPLAT_DIR/scenes/`. Its log, `default.log`, holds its start, each load with the time taken, and failures; it
+writes no periodic lines. A `net_log.txt` beside it streams the log as for the Check title.
+
 ## Broken builds
 
 Each check is seen to fail once, from a build broken on purpose in its own folder. `VIEWER_BREAK` names the break
 (`viewer/CMakeLists.txt` lists them and what each should fail: `focal`, `heading`, `quaternion`, `dilation`, `start`,
-`pitch`, `roll`, `sort`, `follow`, `still`, `fence`, `bench`, `cull`, `reach`, `workers`, `reload`, `layout`; a list
+`pitch`, `roll`, `sort`, `follow`, `still`, `fence`, `bench`, `cull`, `reach`, `workers`, `reload`, `layout`,
+`order`, `message`, `select`, `back`; a list
 such as `"start;pitch"` breaks several at once):
 
 ```sh

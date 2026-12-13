@@ -14,8 +14,9 @@ scenes (`.scratch/splat-viewer/issues/`).
   chunked and written big-endian, so the console reads them without swapping bytes. It also writes the test scenes
   and their reference renders, which the viewer's checks compare against. The format is described in
   `converter/FORMAT.md`.
-- **`viewer/`** (C17) is the console title's drawing core, and the Check title built from it (`viewer/check/`), which
-  holds the checks and the Benchmark. The vertex shader projects each splat to a screen-space ellipse, and the
+- **`viewer/`** (C17) is the console titles' drawing core and screens, and the two titles built from them: the
+  Viewer, XenoSplat (`viewer/app/`, `default.xex`), which browses the Scenes folder beside it and flies the Scene
+  chosen, and the Check title (`viewer/check/`), which holds the checks and the Benchmark. The vertex shader projects each splat to a screen-space ellipse, and the
   pixel shader draws it as an alpha-blended Gaussian. The CPU's job is to sort
   (`docs/adr/0002-gpu-projects-cpu-sorts.md`). Splats carry a base colour only, with no spherical harmonics
   (`docs/adr/0001-base-colour-only.md`).
@@ -31,7 +32,7 @@ The viewer needs xsdk's toolchain and expects an xsdk checkout at `../xsdk`, nex
 cd viewer
 cmake -S . -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE=$(realpath ../../xsdk)/cmake/xsdk.cmake \
   -DXSDK_TOOLCHAIN=$HOME/xsdk-gcc -DCMAKE_BUILD_TYPE=RelWithDebInfo
-cmake --build build        # viewer/build/splat_check.xex, the Check title
+cmake --build build        # viewer/build/default.xex, the Viewer; viewer/build/splat_check.xex, the Check title
 ```
 
 The converter needs Python 3.11 or newer and numpy:

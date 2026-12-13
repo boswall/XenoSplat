@@ -20,6 +20,7 @@
 #include <string.h>
 
 #include "bench.h"
+#include "checks.h"
 #include "build_info.h"
 #include "camera.h"
 #include "core.h"
@@ -28,14 +29,15 @@
 #include "perf.h"
 #include "pixels.h"
 #include "scene.h"
+#include "screens_run.h"
 #include "sort.h"
+#include "wrap.h"
 #include "xsdk/gpu.h"
 #include "xsdk/kernel.h"
 #include "xsdk/log.h"
 #include "xsdk/present.h"
 #include "xsdk/splash.h"
 #include "xsdk/text.h"
-#include "xsdk/texture.h"
 
 enum {
 	SPLASH_MS = 2000,
@@ -43,7 +45,6 @@ enum {
 	SWAP_INTERVAL = 1,
 	// The Guide's first opening held a frame up 2.7 s (xsdk docs/HARDWARE.md, "The Guide, milestone 37").
 	BEGIN_TIMEOUT_MS = 5000,
-	FENCE_TIMEOUT_MS = 1000,
 	FRAME_WIDTH = CORE_FRAME_WIDTH,
 	FRAME_HEIGHT = CORE_FRAME_HEIGHT,
 	SCENE_TXT_BYTES = 1024,
@@ -102,12 +103,6 @@ typedef struct {
 	// Why the Scene can't be drawn, for the error screen; empty while it can.
 	char error[ERROR_BYTES];
 } Launch;
-
-// The checks, below main.
-static bool check_frame(const Launch *launch, uint32_t address, const char *when);
-static bool check_error_screen(uint32_t address);
-static void check(const char *name, bool passed);
-static int finish(int status);
 
 // Logs a failure that stops the Scene being drawn as one FAIL line, with its reason and status, and keeps it for the
 // error screen. Returns false, for the caller to return. The status is the failed call's; where no call returned one
@@ -265,30 +260,6 @@ static bool prepare(Launch *launch)
 		return load_failed(launch, "the camera can be drawn from", "it looks straight up or down, or at its own eye",
 			STATUS_INVALID_PARAMETER);
 	return true;
-}
-
-// The failure as the error screen shows it: broken into lines of at most columns cells, at a space where there is one.
-static void wrap(const char *text, uint32_t columns, char *lines, size_t bytes)
-{
-	size_t at = 0;
-	while (*text && at + 1 < bytes) {
-		size_t length = strlen(text);
-		if (length > columns) {
-			length = columns;
-			while (length > 0 && text[length] != ' ')
-				length--;
-			if (length == 0)
-				length = columns;
-		}
-		if (at && at + 1 < bytes)
-			lines[at++] = '\n';
-		for (size_t i = 0; i < length && at + 1 < bytes; i++)
-			lines[at++] = text[i];
-		text += length;
-		while (*text == ' ')
-			text++;
-	}
-	lines[at] = '\0';
 }
 
 // The plain error screen: the heading, the failure as its FAIL line gives it, and how to leave. Without text, only its
@@ -488,11 +459,12 @@ static bool draw_until_back(Launch *launch, const Core *core, bool text, Perf *p
 				perf_bench_end(perf);
 		}
 		if (frame == 1 && launch->error[0])
-			checked = check_error_screen(address);
+			checked = check_text_row(address, ERROR_HEADING_TOP + XSDK_TEXT_CELL_HEIGHT * ERROR_HEADING_SCALE / 2,
+				ERROR_BACKGROUND_ARGB, ERROR_TEXT_ARGB, "the error screen was drawn");
 		else if (check_now && frame == 1)
-			checked = check_frame(launch, address, "");
+			checked = check_pixels(&launch->expected, launch->name, address, "");
 		else if (check_now)
-			check_frame(launch, address, returned ? "after Start, " : "after loading again, ");
+			check_pixels(&launch->expected, launch->name, address, returned ? "after Start, " : "after loading again, ");
 		xsdk_present_end();
 	}
 	if (bench)
@@ -502,10 +474,46 @@ static bool draw_until_back(Launch *launch, const Core *core, bool text, Perf *p
 	return checked;
 }
 
+// A screens run (screens_run.h): text and presenting opened for it, and everything closed after. Returns whether it
+// ran to its end.
+static bool run_screens(Core *core)
+{
+	NTSTATUS status = xsdk_text_open();
+	if (!NT_SUCCESS(status)) {
+		xsdk_log_write("splat: xsdk_text_open failed: 0x%08X", (unsigned)status);
+		check("a screens run has text to draw", false);
+		core_close(core);
+		return false;
+	}
+	uint32_t width = 0;
+	uint32_t height = 0;
+	status = xsdk_present_open(XSDK_DISPLAY_720P, BUFFERS, SWAP_INTERVAL, &width, &height);
+	bool ran = false;
+	if (!NT_SUCCESS(status)) {
+		xsdk_log_write("splat: xsdk_present_open failed: 0x%08X", (unsigned)status);
+	} else {
+		if (width == FRAME_WIDTH && height == FRAME_HEIGHT)
+			ran = screens_run(core);
+		else
+			xsdk_log_write("splat: the display gave %ux%u, not %ux%u", (unsigned)width, (unsigned)height,
+				(unsigned)FRAME_WIDTH, (unsigned)FRAME_HEIGHT);
+		xsdk_present_close();
+	}
+	if (!ran)
+		check("the screens run ran to its end", false);
+	xsdk_text_close();
+	core_close(core);
+	status = xsdk_gpu_close();
+	if (!NT_SUCCESS(status))
+		xsdk_log_write("splat: xsdk_gpu_close failed: 0x%08X", (unsigned)status);
+	xsdk_log_write("splat: done");
+	return ran;
+}
+
 int main(void)
 {
 	xsdk_log_write("splat: splat check %s, built %s", build_commit, build_time);
-	xsdk_log_write("splat: the Scene beside the title; press Back to end");
+	xsdk_log_write("splat: a screens run with screens.txt, else the Scene beside the title; press Back to end");
 	const NTSTATUS splash = xsdk_splash_show(SPLASH_MS);
 	if (!NT_SUCCESS(splash))
 		xsdk_log_write("splat: xsdk_splash_show failed: 0x%08X", (unsigned)splash);
@@ -518,6 +526,8 @@ int main(void)
 	status = core_open(&core);
 	if (!NT_SUCCESS(status))
 		return finish(1);
+	if (screens_run_asked())
+		return finish(run_screens(&core) ? 0 : 1);
 	// Big: the camera's constants and the Scene's state stay off the stack.
 	static Launch launch;
 	static CoreScene scene;
@@ -583,107 +593,4 @@ int main(void)
 		xsdk_log_write("splat: xsdk_gpu_close failed: 0x%08X", (unsigned)status);
 	xsdk_log_write("splat: done");
 	return finish(drawable ? 0 : 1);
-}
-
-// The checks: what the title can tell of itself from the log, as it can't see the screen.
-
-static uint32_t passed_count;
-static uint32_t failed_count;
-
-static void check(const char *name, bool passed)
-{
-	xsdk_log_write("%s: %s", passed ? "PASS" : "FAIL", name);
-	passed_count += passed;
-	failed_count += !passed;
-}
-
-// Logs the checks' tally and gives main's status: 1 if anything failed.
-static int finish(int status)
-{
-	xsdk_log_write("checks: %u passed, %u failed", (unsigned)passed_count, (unsigned)failed_count);
-	return status != 0 || failed_count != 0;
-}
-
-// The frame the GPU has been asked to resolve to address, once it has, as a texture to download rows of. False, with
-// the failed call logged, if it can't be read.
-static bool open_frame(uint32_t address, XsdkTexture *frame)
-{
-	NTSTATUS status = xsdk_gpu_wait(xsdk_gpu_fence(), FENCE_TIMEOUT_MS);
-	if (!NT_SUCCESS(status)) {
-		xsdk_log_write("splat: xsdk_gpu_wait failed: 0x%08X", (unsigned)status);
-		return false;
-	}
-	// The frame lies in memory as a tiled texture does, so a download untiles it.
-	status = xsdk_texture_init(frame, XSDK_FORMAT_A8R8G8B8, FRAME_WIDTH, FRAME_HEIGHT, 1, true);
-	if (!NT_SUCCESS(status)) {
-		xsdk_log_write("splat: xsdk_texture_init failed: 0x%08X", (unsigned)status);
-		return false;
-	}
-	xsdk_texture_attach(frame, xsdk_present_pixels(address));
-	return true;
-}
-
-// A downloaded pixel as 0xRRGGBB: each holds its bytes B, G, R, then A (xsdk docs/HARDWARE.md, "A title's buffer on
-// screen").
-static uint32_t frame_rgb(uint32_t pixel)
-{
-	return __builtin_bswap32(pixel) & 0xFFFFFF;
-}
-
-// Checks the error screen the GPU has been asked to resolve to address: its background where nothing is drawn, and its
-// heading's text across the row through the heading's middle. Returns whether it could look.
-static bool check_error_screen(uint32_t address)
-{
-	XsdkTexture frame;
-	if (!open_frame(address, &frame))
-		return false;
-	static uint32_t row[FRAME_WIDTH];
-	const uint32_t y = ERROR_HEADING_TOP + XSDK_TEXT_CELL_HEIGHT * ERROR_HEADING_SCALE / 2;
-	xsdk_texture_download_rows(&frame, 0, y, 1, row, sizeof row);
-	const uint32_t background = frame_rgb(row[0]);
-	uint32_t text_pixels = 0;
-	for (uint32_t x = 0; x < FRAME_WIDTH; x++)
-		text_pixels += frame_rgb(row[x]) == (ERROR_TEXT_ARGB & 0xFFFFFF);
-	const bool passed = background == (ERROR_BACKGROUND_ARGB & 0xFFFFFF) && text_pixels > 0;
-	if (!passed)
-		xsdk_log_write("splat: the error screen's row %u held %06X at its left edge, expected %06X, and %u pixels of "
-					   "text",
-			(unsigned)y, (unsigned)background, (unsigned)(ERROR_BACKGROUND_ARGB & 0xFFFFFF), (unsigned)text_pixels);
-	check("the error screen was drawn", passed);
-	return true;
-}
-
-static bool within_tolerance(uint32_t actual, uint32_t expected, uint32_t tolerance)
-{
-	for (uint32_t shift = 0; shift <= 16; shift += 8) {
-		const int difference = (int)(actual >> shift & 0xFF) - (int)(expected >> shift & 0xFF);
-		if (difference > (int)tolerance || difference < -(int)tolerance)
-			return false;
-	}
-	return true;
-}
-
-// Checks each expected pixel of a frame the GPU has been asked to resolve to address, each check's name led by when.
-// Returns whether it could look.
-static bool check_frame(const Launch *launch, uint32_t address, const char *when)
-{
-	XsdkTexture frame;
-	if (!open_frame(address, &frame))
-		return false;
-	const ExpectedPixels *const pixels = &launch->expected;
-	for (uint32_t i = 0; i < pixels->pixel_count; i++) {
-		const ExpectedPixel expected = pixels_at(pixels, i);
-		static uint32_t row[FRAME_WIDTH];
-		xsdk_texture_download_rows(&frame, 0, expected.y, 1, row, sizeof row);
-		const uint32_t actual = frame_rgb(row[expected.x]);
-		const bool passed = within_tolerance(actual, expected.rgb, pixels->tolerance);
-		if (!passed)
-			xsdk_log_write("splat: pixel (%u, %u) held %06X, expected %06X within %u", (unsigned)expected.x,
-				(unsigned)expected.y, (unsigned)actual, (unsigned)expected.rgb, (unsigned)pixels->tolerance);
-		char name[FILES_NAME_BYTES + 64];
-		snprintf(name, sizeof name, "%s%s: pixel (%u, %u) is %06X", when, launch->name, (unsigned)expected.x,
-			(unsigned)expected.y, (unsigned)expected.rgb);
-		check(name, passed);
-	}
-	return true;
 }

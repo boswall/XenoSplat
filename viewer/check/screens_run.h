@@ -1,0 +1,21 @@
+// The screens run: with screens.txt beside it, the Check title drives the Viewer's screens (screens.h) with scripted
+// pad input and a clock it steps a frame at a time, and checks what they show, as pixels of the resolved frame and as
+// the screens' state. It needs beside the title:
+// - no screens_missing folder, whose message it checks;
+// - screens_empty, which it makes if it isn't there, holding no Scene file, whose message it checks;
+// - scenes/, holding grid.xsplat, Many.xsplat, one_splat.xsplat and Overlap.XSPLAT, which it checks the browser lists
+//   in that order, and one_splat.pixels, which it checks the Scene the browser loads against. Other files and folders
+//   in it are skipped, so a folder named sub.xsplat and a notes.txt check that they are.
+#ifndef SPLAT_SCREENS_RUN_H
+#define SPLAT_SCREENS_RUN_H
+
+#include <stdbool.h>
+
+#include "core.h"
+
+// Whether screens.txt beside the title asks for a screens run.
+bool screens_run_asked(void);
+// Runs the script, the GPU, text and presenting open. Returns whether it ran to its end, each step checked.
+bool screens_run(const Core *core);
+
+#endif

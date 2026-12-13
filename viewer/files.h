@@ -2,6 +2,7 @@
 #ifndef SPLAT_FILES_H
 #define SPLAT_FILES_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "xsdk/kernel.h"
@@ -22,5 +23,24 @@ const char *files_read_failure(NTSTATUS status);
 // The one file beside the title whose name ends in suffix, into name: STATUS_OBJECT_NAME_NOT_FOUND for none,
 // STATUS_OBJECT_NAME_COLLISION for more than one. A listing that fails is logged with the call's name and status.
 NTSTATUS files_find_only(const char *suffix, char name[FILES_NAME_BYTES]);
+
+// The names of a folder's files, in order of name with case ignored.
+typedef struct {
+	char (*names)[FILES_NAME_BYTES];
+	uint32_t count;
+} FilesList;
+
+// Lists the files directly inside folder (relative to the title's) whose names end in suffix, in any case, into list,
+// which files_list_free frees; folders and other files are skipped, and so is a name too long to open as
+// "folder/name". A folder that isn't there returns STATUS_OBJECT_PATH_NOT_FOUND without a word; other failures are
+// logged with the call's name and status, and leave the list empty.
+NTSTATUS files_list(const char *folder, const char *suffix, FilesList *list);
+void files_list_free(FilesList *list);
+
+// Makes folder (relative to the title's) if it isn't there. A failure is logged with the call's name and status.
+NTSTATUS files_make_folder(const char *folder);
+
+// Where folder (relative to the title's) is, as a person would look for it: "Hdd1:\Games\XenoSplat\scenes".
+void files_where(const char *folder, char *where, size_t bytes);
 
 #endif

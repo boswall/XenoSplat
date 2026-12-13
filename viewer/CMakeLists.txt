@@ -3,7 +3,8 @@
 #   cmake -S . -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE=$(realpath ../../xsdk)/cmake/xsdk.cmake \
 #     -DXSDK_TOOLCHAIN=$HOME/xsdk-gcc -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake_minimum_required(VERSION 3.25)
-project(splat C)
+# XenoSplat's version, here alone: the Viewer's .xex, its browser's heading and its log take it from here.
+project(splat VERSION 1.0.0 LANGUAGES C)
 
 # Break the drawing core or the Check title on purpose, so that the checks meant to catch it can be seen to fail. One
 # break, or a list of breaks that don't hide each other ("start;pitch"):
@@ -25,10 +26,14 @@ project(splat C)
 #   workers     each sort worker places its Splats as if the slices before its own were empty (overlap's stacks fail)
 #   reload      a Scene loaded again in one run gets zero Draw records (a check run's pixels after loading again fail)
 #   layout      a Scene file with no Scene info, the layout before it, loads (broken_layout loads, with no FAIL)
+#   order       the browser's list in order of name with case deciding (the screens run's list order check fails)
+#   message     a missing or empty Scenes folder's message drawn in the background's colour (its checks fail)
+#   select      A in the browser loads the entry after the one highlighted (the screens run's pixels fail)
+#   back        Back in the browser doesn't end the screens (the screens run's Back checks fail)
 set(VIEWER_BREAK "" CACHE STRING
 	"Break the drawing core or the Check title on purpose: a list of the breaks above; empty for none")
 set(breaks focal heading quaternion dilation start pitch roll sort follow still fence bench cull reach workers reload
-	layout)
+	layout order message select back)
 foreach(break_name IN LISTS VIEWER_BREAK)
 	if(NOT break_name IN_LIST breaks)
 		message(FATAL_ERROR "VIEWER_BREAK=${VIEWER_BREAK}: ${break_name} isn't one of ${breaks}")
@@ -50,12 +55,13 @@ add_custom_target(build_info
 	VERBATIM)
 
 # The drawing core: loading a Scene, its sort, its frames and its teardown, for every title built here.
-add_library(splat_core STATIC core.c camera.c cull.c files.c flight.c perf.c scene.c sort.c "${build_info}")
+add_library(splat_core STATIC core.c camera.c cull.c files.c flight.c perf.c scene.c screens.c sort.c wrap.c "${build_info}")
 add_dependencies(splat_core build_info)
 target_include_directories(splat_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 set_target_properties(splat_core PROPERTIES C_STANDARD 17 C_EXTENSIONS ON)
 target_compile_options(splat_core PUBLIC -Wall -Wextra -Werror)
-target_compile_definitions(splat_core PUBLIC VIEWER_SORT_WORKERS=${VIEWER_SORT_WORKERS})
+target_compile_definitions(splat_core PUBLIC VIEWER_SORT_WORKERS=${VIEWER_SORT_WORKERS}
+	XENOSPLAT_VERSION="${PROJECT_VERSION}")
 foreach(break_name IN LISTS VIEWER_BREAK)
 	string(TOUPPER "${break_name}" break_name)
 	target_compile_definitions(splat_core PUBLIC VIEWER_BREAK_${break_name})
@@ -63,9 +69,16 @@ endforeach()
 # Writes splat_core_shaders.h, with splat_vert and splat_frag, for core.c alone.
 xsdk_add_shaders(splat_core splat.vert splat.frag)
 
+# The Viewer, XenoSplat: default.xex, which the dashboard shows as XenoSplat, with its own title ID ("XSPL") and the
+# version above (major.minor.build.qfe).
+add_executable(default app/main.c app/pads.c)
+set_target_properties(default PROPERTIES C_STANDARD 17 C_EXTENSIONS ON)
+target_link_libraries(default PRIVATE splat_core)
+xsdk_add_xex(default NAME "XenoSplat" TITLE_ID 0x5853504C VERSION "${PROJECT_VERSION}.0")
+
 # The Check title: the target names the .xex and its log, so Aurora's file browser shows splat_check.xex. It goes in the
 # tests folder of the install folder (docs/console-runs.md).
-add_executable(splat_check check/main.c check/bench.c check/pixels.c)
+add_executable(splat_check check/main.c check/bench.c check/checks.c check/pixels.c check/screens_run.c)
 target_include_directories(splat_check PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/check")
 set_target_properties(splat_check PROPERTIES C_STANDARD 17 C_EXTENSIONS ON)
 target_link_libraries(splat_check PRIVATE splat_core)
