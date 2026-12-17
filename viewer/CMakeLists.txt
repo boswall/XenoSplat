@@ -4,7 +4,7 @@
 #     -DXSDK_TOOLCHAIN=$HOME/xsdk-gcc -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake_minimum_required(VERSION 3.25)
 # XenoSplat's version, here alone: the Viewer's .xex, its browser's heading and its log take it from here.
-project(splat VERSION 1.0.0 LANGUAGES C)
+project(splat VERSION 1.0.1 LANGUAGES C)
 
 # Break the drawing core or the Check title on purpose, so that the checks meant to catch it can be seen to fail. One
 # break, or a list of breaks that don't hide each other ("start;pitch"):

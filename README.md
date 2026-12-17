@@ -3,7 +3,7 @@
 A Gaussian splat viewer for the Xbox 360. It runs as a homebrew title on a softmodded console, built with
 [xsdk](https://github.com/xenosworks/xsdk), and draws with the console's Xenos GPU.
 
-**Status: 1.0.0.** XenoSplat browses a Scenes folder beside it, loads a Scene on a worker thread, and flies through
+**Status: 1.0.1.** XenoSplat browses a Scenes folder beside it, loads a Scene on a worker thread, and flies through
 it with the pad, sorting Splats on the CPU's spare hardware threads. A pause menu shows each Scene's credit and licence,
 and a Stats overlay its timings. BMX Bicycle (about 90,000 Splats) holds 60 fps; Scenes of millions of Splats load, and
 fly more slowly.
