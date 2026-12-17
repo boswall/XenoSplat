@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-"""Builds XenoSplat's release zip, dist/XenoSplat-<version>.zip, and checks it.
+"""Builds XenoSplat's release archive, dist/XenoSplat-<version>.7z, and checks it.
 
 It builds both titles, converts the five bundled Scenes from their Sources in assets/sources/ (kept out of git, each
 with superspl.at's license.txt), and writes the installed layout under one XenoSplat folder: default.xex, scenes/
 with the bundled Scenes, tests/ with the Check title and the files its screens run needs, a README, and the licences:
 LICENSE.txt, XenoSplat's own, and THIRD_PARTY_NOTICES.txt, xsdk's licence and the notices xsdk asks every title to
-ship. Then it checks the zip: every expected file present, every bundled Scene file read back by the converter's
-reader with a licence in its Scene info, and the licence files holding the notices they must. A zip that fails its
-check is deleted.
+ship. Then it checks the archive: every expected file present, every bundled Scene file read back by the converter's
+reader with a licence in its Scene info, and the licence files holding the notices they must. An archive that fails
+its check is deleted.
 
-    python3 tools/release.py               # build, convert, write and check the zip
-    python3 tools/release.py --check ZIP   # check a zip already written
+    python3 tools/release.py                   # build, convert, write and check the archive
+    python3 tools/release.py --check ARCHIVE   # check an archive already written (a .7z, or an older .zip)
 
-The converter runs from converter/ with this Python, which needs numpy. xsdk is found at ../xsdk beside the repo,
-or XSDK_DIR; its toolchain at ~/xsdk-gcc, or XSDK_TOOLCHAIN.
+7-Zip's 7z (Fedora's 7zip package) writes the archive and unpacks it for the check. The converter runs from converter/ with this Python, which needs numpy. xsdk is found at
+../xsdk beside the repo, or XSDK_DIR; its toolchain at ~/xsdk-gcc, or XSDK_TOOLCHAIN.
 """
 
 import argparse
@@ -23,13 +23,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import NamedTuple
 
 REPO = Path(__file__).resolve().parent.parent
-# The converter's reader, for the credits and the zip's check.
+# The converter's reader, for the credits and the archive's check.
 sys.path.insert(0, str(REPO / "converter"))
 from splatconv.scene_file import SceneFileError, read_scene_file  # noqa: E402
 
@@ -37,7 +36,7 @@ TEMPLATES = REPO / "tools" / "release"
 SOURCES = REPO / "assets" / "sources"
 TEST = REPO / "assets" / "test"
 DIST = REPO / "dist"
-# The one folder the zip holds, which a console owner copies onto the console.
+# The one folder the archive holds, which a console owner copies onto the console.
 RELEASE_FOLDER = "XenoSplat"
 
 
@@ -120,7 +119,7 @@ def third_party_notices(xsdk: Path | None) -> bytes:
 
 
 def layout(build: Path, scenes: Path, release_version: str, xsdk: Path | None = None) -> dict[str, Path | bytes]:
-    """Every file the zip holds, by its name under RELEASE_FOLDER: the file it's copied from, or its contents. The
+    """Every file the archive holds, by its name under RELEASE_FOLDER: the file it's copied from, or its contents. The
     check expects the same names, so a file is added to the release here alone."""
     files: dict[str, Path | bytes] = {
         "README.txt": (TEMPLATES / "README.txt").read_text().format(version=release_version,
@@ -142,7 +141,7 @@ def layout(build: Path, scenes: Path, release_version: str, xsdk: Path | None = 
 
 
 def expected_files() -> list[str]:
-    """Every file the zip should hold, as its member names."""
+    """Every file the archive should hold, as its paths."""
     return [f"{RELEASE_FOLDER}/{name}" for name in layout(Path(), Path(), "")]
 
 
@@ -206,50 +205,67 @@ def bundled_credits(scenes: Path) -> str:
     return "\n\n".join(blocks)
 
 
-def write_zip(path: Path, files: dict[str, Path | bytes]) -> None:
-    """The zip at path, holding files under RELEASE_FOLDER."""
+def seven_zip() -> str:
+    """The 7z command, which writes and unpacks the archive."""
+    found = shutil.which("7z")
+    if not found:
+        raise ReleaseError("7z isn't installed: the archive needs 7-Zip (Fedora's 7zip package)")
+    return found
+
+
+def write_archive(path: Path, files: dict[str, Path | bytes]) -> None:
+    """The .7z at path, holding files under RELEASE_FOLDER: staged as a folder, then packed by 7z."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zipped:
-        for name in sorted(files):
-            contents = files[name]
-            zipped.writestr(f"{RELEASE_FOLDER}/{name}", contents if isinstance(contents, bytes) else
-                            contents.read_bytes())
+    path.unlink(missing_ok=True)  # 7z adds to an archive already there
+    with tempfile.TemporaryDirectory() as temporary:
+        for name, contents in files.items():
+            staged = Path(temporary) / RELEASE_FOLDER / name
+            staged.parent.mkdir(parents=True, exist_ok=True)
+            staged.write_bytes(contents if isinstance(contents, bytes) else contents.read_bytes())
+        result = subprocess.run([seven_zip(), "a", "-t7z", "-mx=9", "-bd", "-bso0", path.resolve(), RELEASE_FOLDER],
+                                cwd=temporary)
+    if result.returncode != 0:
+        raise ReleaseError(f"7z couldn't write {path}")
 
 
-def check_zip(path: Path) -> list[str]:
-    """What's wrong with the zip: expected files missing, titles empty, bundled Scene files the converter's reader
-    refuses or that carry no licence, and licence files missing a notice they must hold. Empty for nothing."""
-    problems = []
-    with zipfile.ZipFile(path) as zipped:
-        sizes = {member.filename: member.file_size for member in zipped.infolist()}
-        problems += [f"{name} is missing" for name in expected_files() if name not in sizes]
+def check_archive(path: Path) -> list[str]:
+    """What's wrong with the archive: expected files missing, titles empty, bundled Scene files the converter's reader
+    refuses or that carry no licence, and licence files missing a notice they must hold. Empty for nothing. 7z
+    unpacks it, so an older .zip release checks too."""
+    if not path.is_file():
+        return [f"{path} doesn't exist"]
+    with tempfile.TemporaryDirectory() as temporary:
+        unpacked = Path(temporary)
+        result = subprocess.run([seven_zip(), "x", "-bd", "-bso0", "-y", f"-o{unpacked}", path.resolve()])
+        if result.returncode != 0:
+            return [f"7z can't unpack {path}"]
+        sizes = {file.relative_to(unpacked).as_posix(): file.stat().st_size
+                 for file in unpacked.rglob("*") if file.is_file()}
+        problems = [f"{name} is missing" for name in expected_files() if name not in sizes]
         problems += [f"{RELEASE_FOLDER}/{title} is empty" for title in TITLES
                      if sizes.get(f"{RELEASE_FOLDER}/{title}") == 0]
-        with tempfile.TemporaryDirectory() as temporary:
-            for scene in BUNDLED:
-                member = f"{RELEASE_FOLDER}/scenes/{scene.name}"
-                if member not in sizes:
-                    continue
-                scene_path = Path(temporary) / scene.name
-                scene_path.write_bytes(zipped.read(member))
-                try:
-                    info = read_scene_file(scene_path).info
-                except SceneFileError as error:
-                    problems.append(f"{member} can't be read: {error}")
-                    continue
-                if not info.get("licence"):
-                    problems.append(f"{member} has no licence in its Scene info")
+        for scene in BUNDLED:
+            member = f"{RELEASE_FOLDER}/scenes/{scene.name}"
+            if member not in sizes:
+                continue
+            try:
+                info = read_scene_file(unpacked / member).info
+            except SceneFileError as error:
+                problems.append(f"{member} can't be read: {error}")
+                continue
+            if not info.get("licence"):
+                problems.append(f"{member} has no licence in its Scene info")
         for name, needed in LICENCE_TEXT.items():
             member = f"{RELEASE_FOLDER}/{name}"
             if member in sizes:
-                text = zipped.read(member).decode(errors="replace")
+                text = (unpacked / member).read_text(errors="replace")
                 problems += [f"{member} lacks {phrase!r}" for phrase in needed if phrase not in text]
     return problems
 
 
 def report(path: Path) -> bool:
-    """Checks the zip, printing each problem and a summary; whether it passed."""
-    problems = check_zip(path)
+    """Checks the archive, printing each problem and a summary; whether it passed."""
+    problems = check_archive(path)
     for problem in problems:
         print(f"release: FAIL: {problem}")
     print(f"release: {path}: {len(expected_files())} files expected, {len(BUNDLED)} bundled Scenes; "
@@ -258,18 +274,19 @@ def report(path: Path) -> bool:
 
 
 def release() -> int:
-    """Builds, converts, writes and checks the zip; a zip that fails its check is deleted."""
+    """Builds, converts, writes and checks the archive; an archive that fails its check is deleted."""
     release_version = version()
-    path = DIST / f"XenoSplat-{release_version}.zip"
+    path = DIST / f"XenoSplat-{release_version}.7z"
+    seven_zip()  # missing 7z stops the release before the build, not after
     build = build_titles()
     scenes = DIST / "scenes"
     shutil.rmtree(scenes, ignore_errors=True)
     scenes.mkdir(parents=True)
     convert_bundled(scenes)
-    write_zip(path, layout(build, scenes, release_version, xsdk_dir()))
+    write_archive(path, layout(build, scenes, release_version, xsdk_dir()))
     if not report(path):
         path.unlink()
-        print("release: the zip failed its check, so it's deleted")
+        print("release: the archive failed its check, so it's deleted")
         return 1
     print(f"release: wrote {path}")
     return 0
@@ -277,7 +294,7 @@ def release() -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--check", type=Path, metavar="ZIP", help="only check a zip already written")
+    parser.add_argument("--check", type=Path, metavar="ARCHIVE", help="only check an archive already written")
     arguments = parser.parse_args()
     try:
         if arguments.check:

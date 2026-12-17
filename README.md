@@ -11,13 +11,13 @@ fly more slowly.
 ## Release
 
 ```sh
-python3 tools/release.py        # writes and checks dist/XenoSplat-<version>.zip
+python3 tools/release.py        # writes and checks dist/XenoSplat-<version>.7z
 ```
 
 It builds both titles, converts the five bundled Scenes from their Sources in `assets/sources/` (kept out of git, each
 with superspl.at's `license.txt`), and writes the folder a console owner copies: `default.xex`, `scenes/`, `tests/`
 (the Check title), a `README.txt` covering installing, converting with `splatconv`, the buttons and each bundled
-Scene's credit, and the licences: `LICENSE.txt` and `THIRD_PARTY_NOTICES.txt`. It then checks the zip: every file
+Scene's credit, and the licences: `LICENSE.txt` and `THIRD_PARTY_NOTICES.txt`. It then checks the archive: every file
 present, every bundled Scene readable with a licence, and the licence files holding the notices they must.
 
 ## How it works

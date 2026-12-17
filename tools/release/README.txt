@@ -11,7 +11,7 @@ https://github.com/boswall/XenoSplat
 Installing
 ----------
 
-Copy the XenoSplat folder from this zip anywhere on the console, by FTP or from a USB stick: for example to
+Copy the XenoSplat folder from this archive anywhere on the console, by FTP or from a USB stick: for example to
 Hdd1:\Games\XenoSplat. Run it from the hard disk if you can; a USB stick works, but loads more slowly.
 
   XenoSplat/

@@ -15,9 +15,9 @@ xsdk and its toolchain are set up on this machine.
   big-endian**.
 - `assets/`: small test scenes only (`assets/test/`). Keep large datasets out of git: the Sources in
   `assets/sources/`, each with its `license.txt`, are ignored.
-- `tools/release.py`: builds the release zip, `dist/XenoSplat-<version>.zip` (both titles, the five bundled Scenes
+- `tools/release.py`: builds the release archive, `dist/XenoSplat-<version>.7z` (both titles, the five bundled Scenes
   converted from `assets/sources/`, the Check title's files, the READMEs in `tools/release/`, `LICENSE`, and xsdk's
-  licence and notices), and checks it; `--check ZIP` checks one already written.
+  licence and notices), and checks it; `--check ARCHIVE` checks one already written.
   The version is set once, in `viewer/CMakeLists.txt`'s `project()`.
 - `.scratch/`: tickets for this repo.
 
