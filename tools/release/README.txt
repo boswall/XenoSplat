@@ -18,6 +18,7 @@ Hdd1:\Games\XenoSplat. Run it from the hard disk if you can; a USB stick works, 
     default.xex     XenoSplat itself: launch this from your dashboard's file browser
     scenes/         the Scenes folder: XenoSplat lists the Scene files (.xsplat) in here
     tests/          the Check title, which checks XenoSplat draws correctly (tests/README.txt)
+    LICENSE.txt, THIRD_PARTY_NOTICES.txt    the licences (Licence, below)
 
 XenoSplat writes settings.txt beside default.xex to remember the Stats overlay's level. Deleting it is always safe.
 
@@ -85,3 +86,11 @@ Scene info, which XenoSplat shows from the pause menu.
 {credits}
 
 Converted for the Xbox 360 by splatconv: view-dependent colour removed, quantised to 16 bytes a Splat.
+
+
+Licence
+-------
+
+XenoSplat is under the MIT licence: LICENSE.txt. The Scenes aren't covered by it; each keeps its author's licence,
+given above and in its Scene info. XenoSplat is built with xsdk, whose licence and third-party notices are in
+THIRD_PARTY_NOTICES.txt.

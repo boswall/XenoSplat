@@ -3,9 +3,11 @@
 
 It builds both titles, converts the five bundled Scenes from their Sources in assets/sources/ (kept out of git, each
 with superspl.at's license.txt), and writes the installed layout under one XenoSplat folder: default.xex, scenes/
-with the bundled Scenes, tests/ with the Check title and the files its screens run needs, and a README. Then it
-checks the zip: every expected file present, and every bundled Scene file read back by the converter's reader with a
-licence in its Scene info. A zip that fails its check is deleted.
+with the bundled Scenes, tests/ with the Check title and the files its screens run needs, a README, and the licences:
+LICENSE.txt, XenoSplat's own, and THIRD_PARTY_NOTICES.txt, xsdk's licence and the notices xsdk asks every title to
+ship. Then it checks the zip: every expected file present, every bundled Scene file read back by the converter's
+reader with a licence in its Scene info, and the licence files holding the notices they must. A zip that fails its
+check is deleted.
 
     python3 tools/release.py               # build, convert, write and check the zip
     python3 tools/release.py --check ZIP   # check a zip already written
@@ -76,6 +78,14 @@ SCREENS_TEXT = {"notes.txt": "not a Scene\n", "sub.xsplat/inner.txt": "inside a 
 # The titles, which the check finds empty or missing alike.
 TITLES = ("default.xex", "tests/splat_check.xex")
 
+# What each licence file must hold, so a notice that drops out of one fails the check: XenoSplat's MIT licence, and
+# xsdk's with the libxenon and Xenia notices its THIRD_PARTY_NOTICES.md asks every title to ship.
+LICENCE_TEXT = {
+    "LICENSE.txt": ("MIT License", "Copyright (c) 2026 Matt Rose"),
+    "THIRD_PARTY_NOTICES.txt": ("MIT License", "Copyright (c) 2026 Mena", "Copyright (c) 2009, free60.org",
+                                "Copyright (c) 2015, Ben Vanik."),
+}
+
 
 class ReleaseError(Exception):
     """A step of the release that failed, with why."""
@@ -90,12 +100,33 @@ def version() -> str:
     return found.group(1)
 
 
-def layout(build: Path, scenes: Path, release_version: str) -> dict[str, Path | bytes]:
+def xsdk_dir() -> Path:
+    """The xsdk checkout the titles build against: XSDK_DIR, or ../xsdk beside the repo."""
+    return Path(os.environ.get("XSDK_DIR", REPO.parent / "xsdk")).resolve()
+
+
+def third_party_notices(xsdk: Path | None) -> bytes:
+    """THIRD_PARTY_NOTICES.txt: xsdk's LICENSE and THIRD_PARTY_NOTICES.md, read from the checkout the titles build
+    against, so the notices follow xsdk's. Empty with no checkout, as when only the layout's names are wanted."""
+    if xsdk is None:
+        return b""
+    missing = [xsdk / name for name in ("LICENSE", "THIRD_PARTY_NOTICES.md") if not (xsdk / name).is_file()]
+    if missing:
+        raise ReleaseError("xsdk's licence files are missing:\n  " + "\n  ".join(map(str, missing)))
+    return ("XenoSplat's titles link xsdk's libxsdk.a (https://github.com/xenosworks/xsdk). This file holds xsdk's\n"
+            "licence and its third-party notices, which xsdk asks every title built with it to ship.\n\n\n"
+            "xsdk\n====\n\n" + (xsdk / "LICENSE").read_text() + "\n\n" +
+            (xsdk / "THIRD_PARTY_NOTICES.md").read_text()).encode()
+
+
+def layout(build: Path, scenes: Path, release_version: str, xsdk: Path | None = None) -> dict[str, Path | bytes]:
     """Every file the zip holds, by its name under RELEASE_FOLDER: the file it's copied from, or its contents. The
     check expects the same names, so a file is added to the release here alone."""
     files: dict[str, Path | bytes] = {
         "README.txt": (TEMPLATES / "README.txt").read_text().format(version=release_version,
                                                                     credits=bundled_credits(scenes)).encode(),
+        "LICENSE.txt": REPO / "LICENSE",
+        "THIRD_PARTY_NOTICES.txt": third_party_notices(xsdk),
         "default.xex": build / "default.xex",
         "scenes/README.txt": TEMPLATES / "scenes_README.txt",
         "tests/README.txt": TEMPLATES / "tests_README.txt",
@@ -124,7 +155,7 @@ def run(command: list[str | Path]) -> None:
 
 def build_titles() -> Path:
     """Both titles, built from scratch in viewer/build-release with no breaks."""
-    xsdk = Path(os.environ.get("XSDK_DIR", REPO.parent / "xsdk")).resolve()
+    xsdk = xsdk_dir()
     toolchain = Path(os.environ.get("XSDK_TOOLCHAIN", Path.home() / "xsdk-gcc"))
     build = REPO / "viewer" / "build-release"
     shutil.rmtree(build, ignore_errors=True)
@@ -186,8 +217,8 @@ def write_zip(path: Path, files: dict[str, Path | bytes]) -> None:
 
 
 def check_zip(path: Path) -> list[str]:
-    """What's wrong with the zip: expected files missing, titles empty, and bundled Scene files the converter's reader
-    refuses or that carry no licence. Empty for nothing."""
+    """What's wrong with the zip: expected files missing, titles empty, bundled Scene files the converter's reader
+    refuses or that carry no licence, and licence files missing a notice they must hold. Empty for nothing."""
     problems = []
     with zipfile.ZipFile(path) as zipped:
         sizes = {member.filename: member.file_size for member in zipped.infolist()}
@@ -208,6 +239,11 @@ def check_zip(path: Path) -> list[str]:
                     continue
                 if not info.get("licence"):
                     problems.append(f"{member} has no licence in its Scene info")
+        for name, needed in LICENCE_TEXT.items():
+            member = f"{RELEASE_FOLDER}/{name}"
+            if member in sizes:
+                text = zipped.read(member).decode(errors="replace")
+                problems += [f"{member} lacks {phrase!r}" for phrase in needed if phrase not in text]
     return problems
 
 
@@ -230,7 +266,7 @@ def release() -> int:
     shutil.rmtree(scenes, ignore_errors=True)
     scenes.mkdir(parents=True)
     convert_bundled(scenes)
-    write_zip(path, layout(build, scenes, release_version))
+    write_zip(path, layout(build, scenes, release_version, xsdk_dir()))
     if not report(path):
         path.unlink()
         print("release: the zip failed its check, so it's deleted")

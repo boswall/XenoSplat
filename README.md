@@ -16,8 +16,9 @@ python3 tools/release.py        # writes and checks dist/XenoSplat-<version>.zip
 
 It builds both titles, converts the five bundled Scenes from their Sources in `assets/sources/` (kept out of git, each
 with superspl.at's `license.txt`), and writes the folder a console owner copies: `default.xex`, `scenes/`, `tests/`
-(the Check title) and a `README.txt` covering installing, converting with `splatconv`, the buttons and each bundled
-Scene's credit. It then checks the zip: every file present, every bundled Scene readable with a licence.
+(the Check title), a `README.txt` covering installing, converting with `splatconv`, the buttons and each bundled
+Scene's credit, and the licences: `LICENSE.txt` and `THIRD_PARTY_NOTICES.txt`. It then checks the zip: every file
+present, every bundled Scene readable with a licence, and the licence files holding the notices they must.
 
 ## How it works
 
@@ -68,3 +69,15 @@ Run from the hard disk, not a USB stick. On FAT32, writing the log is slow enoug
 ## Hardware
 
 So far the viewer has been tested only on a real console: a Jasper running Aurora. It hasn't been tested in Xenia.
+
+## Licence
+
+XenoSplat's code (the viewer, the converter and the tools) is under the MIT licence: see `LICENSE`.
+
+The licence doesn't cover the Scenes. Each splat capture belongs to its author and keeps its own licence, recorded
+in the `license.txt` beside its Source and in the Scene info of each Scene file made from it. The release's bundled
+Scenes and the crops in `assets/test/` are all under CC BY 4.0, and the release's `README.txt` credits each one. Don't
+bundle a Source whose licence forbids what the release allows, such as a non-commercial (NC) one.
+
+The titles link xsdk's `libxsdk.a`, which is MIT-licensed and carries some BSD-licensed code from libxenon and Xenia.
+The release ships their notices in `THIRD_PARTY_NOTICES.txt`, as xsdk's `THIRD_PARTY_NOTICES.md` asks.
